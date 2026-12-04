@@ -3,7 +3,6 @@
 #include "src/common.h"
 #include "src/config/config.h"
 #include "sdk/entity/cgamerules.h"
-#include "src/rtv/rtv_manager.h"
 #include "src/utils/print_utils.h"
 
 #include <tier0/convar.h>
@@ -310,7 +309,7 @@ bool RTVTimeLimit::ExtendLimitReached() const
 bool RTVTimeLimit::IsExtendAvailable() const
 {
 	const ExtendCfg &cfg = g_RTVConfig.extend;
-	if (!cfg.enabled || cfg.minutes <= 0 || ExtendLimitReached())
+	if (!cfg.enabled || cfg.minutes <= 0 || ExtendLimitReached() || ResolveSource() == LimitSource::None)
 	{
 		return false;
 	}
@@ -494,46 +493,4 @@ void RTV_AnnounceExtend(const ExtendResult &res)
 	float timeLeft = 0.0f;
 	g_RTVTimeLimit.GetTimeLeftSeconds(timeLeft);
 	RTV_ChatToAllT("Map extended by %d minute(s). About %d minute(s) left.", res.granted, std::max(0, static_cast<int>(timeLeft / 60.0f)));
-}
-
-void RTV_CommandExtend(int slot, int minutes)
-{
-	const ExtendCfg &cfg = g_RTVConfig.extend;
-
-	if (!cfg.enabled)
-	{
-		RTV_PrintToChatT(slot, "Map extending is disabled.");
-		return;
-	}
-
-	if (minutes <= 0)
-	{
-		minutes = cfg.minutes;
-	}
-
-	if (g_RTVManager.IsMapChangeScheduled())
-	{
-		RTV_PrintToChatT(slot, "A map change is already scheduled.");
-		return;
-	}
-
-	if (g_RTVTimeLimit.ExtendLimitReached())
-	{
-		RTV_PrintToChatT(slot, "The map has reached its extension limit.");
-		return;
-	}
-
-	if (g_RTVTimeLimit.GetSource() == LimitSource::None)
-	{
-		RTV_PrintToChatT(slot, "This map has no time limit to extend.");
-		return;
-	}
-
-	ExtendResult res = g_RTVTimeLimit.Extend(minutes);
-	RTV_AnnounceExtend(res);
-
-	if (res.applied)
-	{
-		g_RTVManager.OnMapExtended();
-	}
 }

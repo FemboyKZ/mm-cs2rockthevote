@@ -4,16 +4,14 @@
 #include "src/lang/translations.h"
 #include "src/player/player_manager.h"
 
-#include "utils/log.h"
 #include "game/print.h"
 
 #include <cstdarg>
-#include <cstdio>
 
 static bool SlotIsHuman(int slot)
 {
 	PlayerInfo *p = g_RTVPlayerManager.Get(slot);
-	return p && p->connected && !p->fakePlayer;
+	return p && !p->fakePlayer;
 }
 
 static mmu::ChatPrinter &Printer()
@@ -33,18 +31,6 @@ static mmu::ChatPrinter &Printer()
 	return printer;
 }
 
-MMU_PRINT_SLOT_FN(RTV_PrintToChat, Printer().ChatToSlotV(slot, fmt, args))
-MMU_PRINT_GLOBAL_FN(RTV_ChatToAll, Printer().ChatToAllV(fmt, args))
 MMU_PRINT_SLOT_FN(RTV_PrintToChatT, Printer().ChatToSlotTV(slot, fmt, args))
 MMU_PRINT_GLOBAL_FN(RTV_ChatToAllT, Printer().ChatToAllTV(fmt, args))
 MMU_PRINT_SLOT_FN(RTV_PrintToClient, Printer().ClientConsoleV(slot, fmt, args))
-
-void RTV_ConPrint(const char *fmt, ...)
-{
-	char buf[512];
-	va_list args;
-	va_start(args, fmt);
-	vsnprintf(buf, sizeof(buf), fmt, args);
-	va_end(args);
-	MMU_LOG_INFO("%s\n", buf);
-}

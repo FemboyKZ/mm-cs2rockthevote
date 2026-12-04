@@ -2,7 +2,7 @@
 
 Every command can be typed in chat (`!cmd`) or run from the console as `mm_cmd`, the reload as `mm_rtv_reload`.
 
-The server console always has full access.
+The server console always has full access. `mm_rtv`, `mm_nominate`, `mm_vote` and `mm_revote` act for a player, so the server console can't run them.
 
 Arguments are `key=value` pairs like cs2kz's, and a command's one argument can be typed without its key:
 `!nominate de_dust2` is `!nominate map=de_dust2`, `!extend 15` is `!extend time=15`.
@@ -34,7 +34,7 @@ Arguments are `key=value` pairs like cs2kz's, and a command's one argument can b
 | `!extend [minutes]`  | `mm_extend`     | `Permissions.Extend`           | Admin: add time to the current map (config default)    |
 | `!reloadrtv`         | `mm_rtv_reload` | `Permissions.Admin`            | Admin: reload cs2rtv config                            |
 
-`mm_rtv_version` prints the plugin version, from the server console only.
+`mm_rtv_version` prints the plugin version and `mm_rtv_status` prints the plugin's state, from the server console only.
 
 mm-cs2admin leaves its `!maps` to this plugin while both are loaded. Its `!map` changes maps from this plugin's map list.
 

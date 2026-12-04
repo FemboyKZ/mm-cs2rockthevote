@@ -1,9 +1,11 @@
 #include "rtv_manager.h"
 #include "src/config/config.h"
+#include "src/maplist/map_lister.h"
 #include "src/player/player_manager.h"
 #include "src/timelimit/timelimit.h"
 #include "src/timers/timer_system.h"
 #include "src/utils/print_utils.h"
+#include "src/vote/map_vote.h"
 #include "src/whitelist/whitelist_bridge.h"
 #include "utils/log.h"
 
@@ -14,24 +16,33 @@
 
 RTVManager g_RTVManager;
 
+static float CurTime()
+{
+	CGlobalVars *globals = mmu::GetGameGlobals();
+	return globals ? globals->curtime : 0.0f;
+}
+
+static bool VoteUnderWay()
+{
+	return g_MapVoteManager.IsVoteActive() || g_MapVoteManager.IsChangeScheduled();
+}
+
 int RTVManager::RequiredVotes(int eligibleCount) const
 {
 	int pct = g_RTVConfig.rtv.votePercentage;
 	return static_cast<int>(std::ceil(eligibleCount * (pct / 100.0)));
 }
 
-void RTVManager::OnMapStart(const char * /*mapName*/)
+void RTVManager::OnMapStart()
 {
 	m_votes.clear();
-	m_voteStarted = false;
-	m_mapChangeScheduled = false;
 	m_cooldownExpireTime = 0.0f;
 	m_endOfMapVoteTriggered = false;
 	m_nextEomCheckTime = 0.0f;
+	m_nextRecheckTime = 0.0f;
 	StopReminderTimer();
 
-	CGlobalVars *globals = mmu::GetGameGlobals();
-	m_mapStartTime = globals ? globals->curtime : 0.0f;
+	m_mapStartTime = CurTime();
 
 	g_RTVTimeLimit.OnMapStart(m_mapStartTime);
 }
@@ -41,27 +52,10 @@ void RTVManager::OnPlayerDisconnect(int slot)
 	m_votes.erase(slot);
 }
 
-void RTVManager::OnVoteStarted()
-{
-	m_voteStarted = true;
-	StopReminderTimer();
-}
-
 void RTVManager::OnVoteEndedNoVotes()
 {
 	m_votes.clear();
-	m_voteStarted = false;
-	m_mapChangeScheduled = false;
-
-	CGlobalVars *globals = mmu::GetGameGlobals();
-	float curtime = globals ? globals->curtime : 0.0f;
-	m_cooldownExpireTime = curtime + static_cast<float>(g_RTVConfig.rtv.cooldown);
-}
-
-void RTVManager::OnMapChangeScheduled()
-{
-	m_mapChangeScheduled = true;
-	StopReminderTimer();
+	m_cooldownExpireTime = CurTime() + static_cast<float>(g_RTVConfig.rtv.cooldown);
 }
 
 void RTVManager::OnVoteCancelled()
@@ -97,7 +91,13 @@ int RTVManager::GetVotesNeeded() const
 	return RequiredVotes(eligible);
 }
 
-void RTVManager::CommandHandler(int slot, StartVoteCallback startVote)
+void RTVManager::StartRtvVote()
+{
+	StopReminderTimer();
+	g_MapVoteManager.StartVote(true);
+}
+
+void RTVManager::CommandHandler(int slot)
 {
 	if (!mmu::ValidSlot(slot))
 	{
@@ -115,34 +115,32 @@ void RTVManager::CommandHandler(int slot, StartVoteCallback startVote)
 	// Whitelist gate: when mm-cs2whitelist is loaded, only whitelisted players
 	// may trigger RTV.  This prevents non-whitelisted joiners from spamming
 	// !rtv during the brief window before the whitelist kick fires.
-	if (RTV_WhitelistBridge_Available() && !RTV_WhitelistBridge_IsPlayerAllowed(slot))
+	if (!RTV_WhitelistBridge_IsPlayerAllowed(slot))
 	{
 		RTV_PrintToChatT(slot, "You must be whitelisted to use RTV.");
 		return;
 	}
 
-	if (m_mapChangeScheduled)
+	if (g_MapVoteManager.IsChangeScheduled())
 	{
 		RTV_PrintToChatT(slot, "A map change is already scheduled.");
 		return;
 	}
 
+	if (g_MapVoteManager.IsVoteActive())
+	{
+		g_MapVoteManager.ShowVoteMenuToPlayer(slot);
+		return;
+	}
+
 	// Left out of the player count, so their vote must not count either.
-	if (!m_voteStarted && !g_RTVPlayerManager.IsEligible(slot))
+	if (!g_RTVPlayerManager.IsEligible(slot))
 	{
 		RTV_PrintToChatT(slot, "Spectators can't rock the vote.");
 		return;
 	}
 
-	if (m_voteStarted)
-	{
-		// If a vote is already running, the caller (plugin main) will re-open the
-		// vote menu for this player instead.
-		return;
-	}
-
-	CGlobalVars *globals = mmu::GetGameGlobals();
-	float curtime = globals ? globals->curtime : 0.0f;
+	float curtime = CurTime();
 
 	if (cfg.mapStartDelay > 0 && (curtime - m_mapStartTime) < cfg.mapStartDelay)
 	{
@@ -169,9 +167,7 @@ void RTVManager::CommandHandler(int slot, StartVoteCallback startVote)
 		if (IsThresholdReached(eligible))
 		{
 			// Should have started already. re-trigger just in case
-			StopReminderTimer();
-			OnVoteStarted();
-			startVote();
+			StartRtvVote();
 		}
 		return;
 	}
@@ -186,9 +182,7 @@ void RTVManager::CommandHandler(int slot, StartVoteCallback startVote)
 	if (IsThresholdReached(eligible))
 	{
 		RTV_ChatToAllT("RTV threshold reached! Starting vote...");
-		StopReminderTimer();
-		OnVoteStarted();
-		startVote();
+		StartRtvVote();
 	}
 	else
 	{
@@ -196,10 +190,10 @@ void RTVManager::CommandHandler(int slot, StartVoteCallback startVote)
 	}
 }
 
-void RTVManager::RecheckThreshold(StartVoteCallback startVote)
+void RTVManager::RecheckThreshold()
 {
 	// Votes only exist once the delay, cooldown and whitelist gates let them in, so those need no second look.
-	if (!g_RTVConfig.rtv.enabled || m_votes.empty() || m_voteStarted || m_mapChangeScheduled)
+	if (!g_RTVConfig.rtv.enabled || m_votes.empty() || VoteUnderWay())
 	{
 		return;
 	}
@@ -211,12 +205,26 @@ void RTVManager::RecheckThreshold(StartVoteCallback startVote)
 	}
 
 	RTV_ChatToAllT("RTV threshold reached! Starting vote...");
-	StopReminderTimer();
-	OnVoteStarted();
-	startVote();
+	StartRtvVote();
 }
 
-void RTVManager::CheckEndOfMapVote(StartVoteCallback startVote)
+void RTVManager::OnGameFrame()
+{
+	// A pending pool would waste the once-per-map trigger.
+	if (!g_MapLister.PoolPending())
+	{
+		CheckEndOfMapVote();
+	}
+
+	const float curtime = CurTime();
+	if (!g_RTVConfig.general.includeSpectator && curtime >= m_nextRecheckTime)
+	{
+		m_nextRecheckTime = curtime + 1.0f;
+		RecheckThreshold();
+	}
+}
+
+void RTVManager::CheckEndOfMapVote()
 {
 	// Deliberately not gated on RtvCfg::enabled, since no petition is involved.
 	const EndOfMapVoteCfg &cfg = g_RTVConfig.endOfMapVote;
@@ -236,7 +244,7 @@ void RTVManager::CheckEndOfMapVote(StartVoteCallback startVote)
 
 	// Nothing to do if a vote already started, a change is queued, or we already
 	// fired the end-of-map vote this map.
-	if (m_endOfMapVoteTriggered || m_voteStarted || m_mapChangeScheduled)
+	if (m_endOfMapVoteTriggered || VoteUnderWay())
 	{
 		return;
 	}
@@ -247,8 +255,7 @@ void RTVManager::CheckEndOfMapVote(StartVoteCallback startVote)
 		return;
 	}
 
-	CGlobalVars *globals = mmu::GetGameGlobals();
-	float curtime = globals ? globals->curtime : 0.0f;
+	float curtime = CurTime();
 
 	// Throttle: reading the convar + math every frame is wasteful. Once/sec is
 	// plenty for a threshold measured in minutes.
@@ -269,10 +276,9 @@ void RTVManager::CheckEndOfMapVote(StartVoteCallback startVote)
 		m_endOfMapVoteTriggered = true;
 		RTV_ChatToAllT("Map is ending soon - starting the next-map vote...");
 		StopReminderTimer();
-		OnVoteStarted();
-		startVote();
+		g_MapVoteManager.StartVote(false);
 		// Refused, e.g. mm-cs2menus missing. Retry rather than give up for the map.
-		if (!m_voteStarted)
+		if (!g_MapVoteManager.IsVoteActive())
 		{
 			m_endOfMapVoteTriggered = false;
 			m_nextEomCheckTime = curtime + 30.0f;
@@ -282,11 +288,9 @@ void RTVManager::CheckEndOfMapVote(StartVoteCallback startVote)
 
 void RTVManager::PrintStatus() const
 {
-	CGlobalVars *globals = mmu::GetGameGlobals();
-	float curtime = globals ? globals->curtime : 0.0f;
-	MMU_LOG_INFO("RTV: enabled %d, votes %d/%d, vote started %d, change scheduled %d, map age %.0f s, cooldown %.0f s, reminder timer %d.\n",
-				 g_RTVConfig.rtv.enabled, GetVoteCount(), GetVotesNeeded(), m_voteStarted, m_mapChangeScheduled, curtime - m_mapStartTime,
-				 std::max(m_cooldownExpireTime - curtime, 0.0f), m_reminderTimerId);
+	float curtime = CurTime();
+	MMU_LOG_INFO("RTV: enabled %d, votes %d/%d, map age %.0f s, cooldown %.0f s, reminder timer %d.\n", g_RTVConfig.rtv.enabled, GetVoteCount(),
+				 GetVotesNeeded(), curtime - m_mapStartTime, std::max(m_cooldownExpireTime - curtime, 0.0f), m_reminderTimerId);
 	MMU_LOG_INFO("EndOfMapVote: enabled %d, trigger %d s, triggered %d, next check in %.0f s.\n", g_RTVConfig.endOfMapVote.enabled,
 				 g_RTVConfig.endOfMapVote.triggerTime, m_endOfMapVoteTriggered, std::max(m_nextEomCheckTime - curtime, 0.0f));
 }
@@ -304,7 +308,7 @@ void RTVManager::StartReminderTimer()
 		static_cast<float>(interval),
 		[this]()
 		{
-			if (m_voteStarted || m_mapChangeScheduled)
+			if (VoteUnderWay())
 			{
 				StopReminderTimer();
 				return;

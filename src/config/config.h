@@ -77,8 +77,8 @@ struct GeneralCfg : mmu::config::GeneralBlock
 	int kzApiMaplist = 0;                      // 0 maplist.txt, 1 CS2KZ API, 2 both
 	bool mapValidationEnabled = false;
 	std::string steamApiKey = "";
-	std::string displayKzTiers = "off";  // "off" | "both" | "classic"/"ckz" | "vanilla"/"vnl"
-	std::string kzTierFormat = "number"; // "number" (e.g. 3) | "text" (e.g. medium)
+	std::string displayKzTiers = "off";  // lowercased: "off" | "both" | "classic"/"ckz" | "vanilla"/"vnl"
+	std::string kzTierFormat = "number"; // lowercased: "number" (e.g. 3) | "text" (e.g. medium)
 
 	// Each prefix is a set of trigger characters. The one chat hints name.
 	char HintPrefix() const

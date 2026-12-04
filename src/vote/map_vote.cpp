@@ -8,17 +8,16 @@
 #include "src/rtv/rtv_manager.h"
 #include "src/timelimit/timelimit.h"
 #include "src/timers/timer_system.h"
-#include "interfaces/cs2rockthevote/forwards.h"
+#include "src/forwards/forwards.h"
 #include "src/utils/print_utils.h"
-#include "game/workshop.h"
+#include "src/whitelist/whitelist_bridge.h"
 
 #include <filesystem/ifilesystem.h>
 
 #include <algorithm>
-#include <cmath>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
-#include <cstring>
 #include <limits>
 #include <random>
 #include <utility>
@@ -30,6 +29,8 @@ static std::default_random_engine g_rng(std::random_device {}());
 static std::string s_changingToWorkshopId;
 
 static constexpr float kMinVoteSeconds = 15.0f;
+
+static std::string OptionLabel(int slot, const VoteOption &opt);
 
 // The id in ".../workshop/content/730/<id>/...", "" for any other path.
 static std::string WorkshopIdInPath(std::string path)
@@ -58,18 +59,35 @@ static void ReadMountedWorkshopId(const char *mapName, std::string &id)
 	}
 }
 
-static void DoMapChange(const MapEntry &entry)
+// The name goes into a console command, so it must not be able to carry another one.
+static bool CommandSafe(const std::string &s)
+{
+	return !s.empty()
+		   && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '-' || c == '.' || c == '/'; });
+}
+
+// False when the map cannot be named in a command.
+static bool DoMapChange(const MapEntry &entry)
 {
 	s_changingToWorkshopId.clear();
 	if (entry.isWorkshop && !entry.workshopId.empty())
 	{
+		if (!CommandSafe(entry.workshopId))
+		{
+			return false;
+		}
 		s_changingToWorkshopId = entry.workshopId;
 		mmu::ChangeToWorkshopMap(entry.workshopId);
-		return;
+		return true;
+	}
+	if (!CommandSafe(entry.mapName))
+	{
+		return false;
 	}
 	char cmd[256];
 	snprintf(cmd, sizeof(cmd), "changelevel %s\n", entry.mapName.c_str());
 	g_pEngine->ServerCommand(cmd);
+	return true;
 }
 
 static CConVarRef<CUtlString> &NextLevelRef()
@@ -85,17 +103,19 @@ static bool NextLevelUsable()
 
 // Backstop for a map ending on its own before our changelevel lands.
 // A workshop map works only once the engine has hosted it, under the name it read from the addon.
-static void SetNextLevel(const MapEntry &entry)
+// Returns the name set, "" for none.
+static std::string SetNextLevel(const MapEntry &entry)
 {
 	if (!NextLevelUsable())
 	{
-		return;
+		return "";
 	}
 	std::string name = entry.isWorkshop ? mmu::workshop::LoadedMapName(std::strtoull(entry.workshopId.c_str(), nullptr, 10)) : entry.mapName;
 	if (!name.empty())
 	{
 		NextLevelRef().Set(name.c_str());
 	}
+	return name;
 }
 
 // Drops the backstop once it can only do harm:
@@ -122,6 +142,11 @@ void MapVoteManager::OnMapStart(const char *currentMap)
 	if (!previous.empty() && previous != m_currentMap)
 	{
 		m_recentMaps.push_back({previous, m_currentWorkshopId});
+		const size_t keep = static_cast<size_t>(std::max(g_RTVConfig.mapvote.excludeRecentMaps, 0));
+		if (m_recentMaps.size() > keep)
+		{
+			m_recentMaps.erase(m_recentMaps.begin(), m_recentMaps.end() - keep);
+		}
 	}
 	m_currentWorkshopId = std::exchange(s_changingToWorkshopId, std::string());
 	m_workshopIdRead = false;
@@ -226,15 +251,8 @@ void MapVoteManager::OnMatchEnded()
 
 	if (m_voteActive)
 	{
-		// Keeping or extending the map can no longer win.
+		// Keeping or extending the map can no longer win, CountVotes drops their ballots.
 		m_isRTV = false;
-		for (VoteOption &opt : m_options)
-		{
-			if (opt.kind != VoteOptionKind::Map)
-			{
-				opt.votes = 0;
-			}
-		}
 		FinishVote();
 		return;
 	}
@@ -267,9 +285,11 @@ void MapVoteManager::PrintStatus() const
 				 m_matchEnded);
 	MMU_LOG_INFO("Vote: active %d, rtv %d, runoff %d, %.0f s left, %d ballot(s), %d dismissed.\n", m_voteActive, m_isRTV, m_runoffActive,
 				 m_voteActive ? m_voteEndTime - curtime : 0.0f, static_cast<int>(m_playerVotes.size()), static_cast<int>(m_dismissed.size()));
-	for (const VoteOption &opt : m_options)
+	int total = 0;
+	const std::vector<int> votes = CountVotes(total);
+	for (size_t i = 0; i < m_options.size(); i++)
 	{
-		MMU_LOG_INFO("  option %s: %d vote(s)\n", opt.announce.c_str(), opt.votes);
+		MMU_LOG_INFO("  option %s: %d vote(s)\n", OptionLabel(-1, m_options[i]).c_str(), votes[i]);
 	}
 	int percent = -1;
 	m_pendingDownload.Percent(percent);
@@ -303,49 +323,53 @@ const MapEntry *MapVoteManager::PickMatchEndMap() const
 	return maps.empty() ? nullptr : maps[0];
 }
 
-void MapVoteManager::StartVote(bool isRTV, const std::vector<std::string> &nominations)
+void MapVoteManager::StartVote(bool isRTV)
 {
 	if (m_voteActive || m_changeScheduled)
 	{
 		return;
 	}
 
-	const MapVoteCfg &cfg = g_RTVConfig.mapvote;
-
-	if (!cfg.enabled)
+	// A refused petition would otherwise stay over the threshold and ask again every second.
+	// The end-of-map vote retries on its own and leaves the petition alone.
+	auto refuse = [isRTV](const char *phrase)
 	{
-		RTV_ChatToAllT("Map voting is currently disabled.");
-		g_RTVManager.OnVoteEndedNoVotes();
+		RTV_ChatToAllT(phrase);
+		if (isRTV)
+		{
+			g_RTVManager.OnVoteEndedNoVotes();
+		}
+	};
+
+	if (!g_RTVConfig.mapvote.enabled)
+	{
+		refuse("Map voting is currently disabled.");
 		return;
 	}
 
 	// Nobody could cast a vote.
 	if (!g_RTVMenus.Available())
 	{
-		RTV_ChatToAllT("Map voting needs the mm-cs2menus plugin.");
-		g_RTVManager.OnVoteEndedNoVotes();
+		refuse("Map voting needs the mm-cs2menus plugin.");
 		return;
 	}
 
 	if (g_MapLister.PoolPending())
 	{
-		RTV_ChatToAllT("The map pool has not loaded yet, try again shortly.");
-		g_RTVManager.OnVoteEndedNoVotes();
+		refuse("The map pool has not loaded yet, try again shortly.");
 		return;
 	}
 
-	BuildOptions(nominations, isRTV);
+	BuildOptions(g_NominateManager.GetNominations(), isRTV);
 	if (m_options.empty())
 	{
-		RTV_ChatToAllT("Vote ended with no options.");
-		g_RTVManager.OnVoteEndedNoVotes();
+		refuse("Vote ended with no options.");
 		return;
 	}
 
 	if (g_CS2RTVForwards.FireOnMapVoteStart(isRTV))
 	{
-		RTV_ChatToAllT("The map vote was blocked by another plugin.");
-		g_RTVManager.OnVoteEndedNoVotes();
+		refuse("The map vote was blocked by another plugin.");
 		return;
 	}
 
@@ -362,7 +386,7 @@ void MapVoteManager::StartVote(bool isRTV, const std::vector<std::string> &nomin
 	for (int i = 0; i < MAXPLAYERS; i++)
 	{
 		PlayerInfo *pi = g_RTVPlayerManager.Get(i);
-		if (pi && pi->connected && !pi->fakePlayer)
+		if (pi && !pi->fakePlayer)
 		{
 			RTV_PrintToChatT(i, g_RTVMenus.UsesChatInput(i) ? "Map vote started! Type a number in chat to vote." : "Map vote started!");
 		}
@@ -436,7 +460,6 @@ void MapVoteManager::BuildOptions(const std::vector<std::string> &nominations, b
 		VoteOption opt;
 		opt.entry = *e;
 		opt.label = g_MapLister.GetDisplayLabel(*e);
-		opt.announce = opt.label;
 		m_options.push_back(opt);
 		usedNames.push_back(e->mapName);
 	}
@@ -450,7 +473,6 @@ void MapVoteManager::BuildOptions(const std::vector<std::string> &nominations, b
 			VoteOption opt;
 			opt.entry = *e;
 			opt.label = g_MapLister.GetDisplayLabel(*e);
-			opt.announce = opt.label;
 			m_options.push_back(opt);
 		}
 	}
@@ -462,7 +484,6 @@ void MapVoteManager::BuildOptions(const std::vector<std::string> &nominations, b
 		VoteOption opt;
 		opt.kind = VoteOptionKind::NoChange;
 		opt.label = "Don't Change Map";
-		opt.announce = opt.label;
 		m_options.push_back(opt);
 	}
 
@@ -478,13 +499,9 @@ void MapVoteManager::BuildOptions(const std::vector<std::string> &nominations, b
 
 		if (minutes > 0)
 		{
-			char announce[64];
-			snprintf(announce, sizeof(announce), "Extend Map (+%d min)", minutes);
-
 			VoteOption opt;
 			opt.kind = VoteOptionKind::Extend;
 			opt.label = "Extend Map (+%d min)";
-			opt.announce = announce;
 			opt.extendMinutes = minutes;
 			m_options.push_back(opt);
 		}
@@ -506,7 +523,8 @@ std::vector<const MapEntry *> MapVoteManager::PickRandomMaps(int count, const st
 
 	for (const auto &e : allMaps)
 	{
-		bool excluded = IsCurrentMap(e) || m_failedMaps.count(e.mapName) > 0;
+		// An off-list lookup is a nominator's pick, never a random one.
+		bool excluded = e.dynamic || IsCurrentMap(e) || m_failedMaps.count(e.mapName) > 0;
 		for (const auto &ex : exclude)
 		{
 			if (e.mapName == ex || e.displayName == ex)
@@ -537,13 +555,51 @@ void MapVoteManager::SendVoteMenuToAll()
 {
 	for (int i = 0; i < MAXPLAYERS; i++)
 	{
-		PlayerInfo *pi = g_RTVPlayerManager.Get(i);
-		if (!pi || !pi->connected || pi->fakePlayer)
+		if (CanVote(i))
+		{
+			PromptPlayer(i);
+		}
+	}
+}
+
+bool MapVoteManager::CanVote(int slot, bool tell) const
+{
+	// Left out of the player count, as for !rtv, so their ballot must not count either.
+	if (!g_RTVPlayerManager.IsEligible(slot))
+	{
+		const PlayerInfo *pi = g_RTVPlayerManager.Get(slot);
+		if (tell && pi && pi->inGame && !pi->fakePlayer)
+		{
+			RTV_PrintToChatT(slot, "Spectators can't vote.");
+		}
+		return false;
+	}
+	if (!RTV_WhitelistBridge_IsPlayerAllowed(slot))
+	{
+		if (tell)
+		{
+			RTV_PrintToChatT(slot, "You must be whitelisted to use RTV.");
+		}
+		return false;
+	}
+	return true;
+}
+
+std::vector<int> MapVoteManager::CountVotes(int &total) const
+{
+	std::vector<int> votes(m_options.size(), 0);
+	total = 0;
+	for (const auto &[slot, index] : m_playerVotes)
+	{
+		// Once the match has ended, keeping or extending the map can no longer win.
+		if (!CanVote(slot) || (m_matchEnded && m_options[index].kind != VoteOptionKind::Map))
 		{
 			continue;
 		}
-		PromptPlayer(i);
+		votes[index]++;
+		total++;
 	}
+	return votes;
 }
 
 // The no-change and extend options carry a phrase key as their label, so translate them per viewer.
@@ -562,6 +618,21 @@ static std::string OptionLabel(int slot, const VoteOption &opt)
 		label = extendLabel;
 	}
 	return label;
+}
+
+void MapVoteManager::AnnounceBallot(const char *phrase, int voter, const VoteOption &opt) const
+{
+	const char *name = g_RTVPlayerManager.DisplayName(voter);
+	// The console copy, in the server's language.
+	RTV_PrintToChatT(-1, phrase, name, OptionLabel(-1, opt).c_str());
+	for (int i = 0; i < MAXPLAYERS; i++)
+	{
+		const PlayerInfo *pi = g_RTVPlayerManager.Get(i);
+		if (pi && !pi->fakePlayer)
+		{
+			RTV_PrintToChatT(i, phrase, name, OptionLabel(i, opt).c_str());
+		}
+	}
 }
 
 void MapVoteManager::PromptPlayer(int slot)
@@ -611,7 +682,7 @@ bool MapVoteManager::ShowVoteNotice(int slot)
 
 void MapVoteManager::ShowVoteMenuToPlayer(int slot, bool quiet)
 {
-	if (!m_voteActive)
+	if (!m_voteActive || !CanVote(slot, !quiet))
 	{
 		return;
 	}
@@ -667,7 +738,8 @@ void MapVoteManager::ShowVoteMenuToPlayer(int slot, bool quiet)
 		def.AddItem(label,
 					[this, capturedIndex](int playerSlot)
 					{
-						if (!m_voteActive)
+						// The team can change while the menu is open.
+						if (!m_voteActive || !CanVote(playerSlot, true))
 						{
 							return;
 						}
@@ -684,32 +756,25 @@ void MapVoteManager::ShowVoteMenuToPlayer(int slot, bool quiet)
 							// Toggle: clicking the same option removes the vote
 							if (vit->second == capturedIndex)
 							{
-								m_options[capturedIndex].votes = std::max(0, m_options[capturedIndex].votes - 1);
 								m_playerVotes.erase(vit);
-								const char *name = g_RTVPlayerManager.DisplayName(playerSlot);
-								RTV_ChatToAllT("%s removed their vote for %s", name, m_options[capturedIndex].announce.c_str());
+								AnnounceBallot("%s removed their vote for %s", playerSlot, m_options[capturedIndex]);
 								ShowVoteNotice(playerSlot);
 								return;
 							}
-							// Switching vote
-							m_options[vit->second].votes = std::max(0, m_options[vit->second].votes - 1);
 							vit->second = capturedIndex;
 						}
 						else
 						{
 							m_playerVotes[playerSlot] = capturedIndex;
 						}
-						m_options[capturedIndex].votes++;
 
-						const char *name = g_RTVPlayerManager.DisplayName(playerSlot);
-						RTV_ChatToAllT("%s voted for %s", name, m_options[capturedIndex].announce.c_str());
+						AnnounceBallot("%s voted for %s", playerSlot, m_options[capturedIndex]);
 						ShowVoteNotice(playerSlot);
 
 						// Auto-shorten: if all eligible players voted and >5s remain, end in 5s
 						int eligible = std::max(g_RTVPlayerManager.GetEligiblePlayerCount(), 1);
-						// A spectator's ballot must not stand in for a player's.
-						auto cast = std::count_if(m_playerVotes.begin(), m_playerVotes.end(),
-												  [](const auto &vote) { return g_RTVPlayerManager.IsEligible(vote.first); });
+						int cast = 0;
+						CountVotes(cast);
 						if (cast >= eligible)
 						{
 							CGlobalVars *g = mmu::GetGameGlobals();
@@ -724,12 +789,11 @@ void MapVoteManager::ShowVoteMenuToPlayer(int slot, bool quiet)
 								m_verifyTimerId = g_Timers.CreateTimer(5.0f, [this]() { FinishVote(); });
 								RTV_ChatToAllT("All players voted! Vote ending in 5 second(s).");
 								// The notices count down to the old end.
-								for (int i = 0; i < MAXPLAYERS; i++)
+								for (int s = 0; s < MAXPLAYERS; s++)
 								{
-									PlayerInfo *pi = g_RTVPlayerManager.Get(i);
-									if (pi && pi->connected && !pi->fakePlayer)
+									if (CanVote(s))
 									{
-										ShowVoteNotice(i);
+										ShowVoteNotice(s);
 									}
 								}
 							}
@@ -752,6 +816,10 @@ void MapVoteManager::CommandRevote(int slot)
 		RTV_PrintToChatT(slot, "There is no vote in progress.");
 		return;
 	}
+	if (!CanVote(slot, true))
+	{
+		return;
+	}
 	// Only changing a vote is gated. Non-voters can always reopen the menu.
 	if (!g_RTVConfig.mapvote.revoteEnabled && m_playerVotes.count(slot))
 	{
@@ -759,11 +827,8 @@ void MapVoteManager::CommandRevote(int slot)
 		return;
 	}
 
-	auto it = m_playerVotes.find(slot);
-	if (it != m_playerVotes.end())
+	if (m_playerVotes.erase(slot) > 0)
 	{
-		m_options[it->second].votes = std::max(0, m_options[it->second].votes - 1);
-		m_playerVotes.erase(it);
 		ShowVoteNotice(slot);
 	}
 
@@ -783,16 +848,7 @@ void MapVoteManager::CommandVote(int slot)
 void MapVoteManager::OnPlayerDisconnect(int slot)
 {
 	m_dismissed.erase(slot);
-	auto it = m_playerVotes.find(slot);
-	if (it != m_playerVotes.end())
-	{
-		int idx = it->second;
-		if (idx >= 0 && idx < static_cast<int>(m_options.size()))
-		{
-			m_options[idx].votes = std::max(0, m_options[idx].votes - 1);
-		}
-		m_playerVotes.erase(it);
-	}
+	m_playerVotes.erase(slot);
 }
 
 void MapVoteManager::SendCountdownReminder(int secsLeft)
@@ -808,8 +864,7 @@ void MapVoteManager::SendChoiceReminders()
 	}
 	for (int i = 0; i < MAXPLAYERS; i++)
 	{
-		PlayerInfo *pi = g_RTVPlayerManager.Get(i);
-		if (!pi || !pi->connected || pi->fakePlayer || m_playerVotes.count(i))
+		if (!CanVote(i) || m_playerVotes.count(i))
 		{
 			continue;
 		}
@@ -855,11 +910,9 @@ void MapVoteManager::FinishVote()
 		return;
 	}
 
-	int maxVotes = 0;
-	for (const auto &opt : m_options)
-	{
-		maxVotes = std::max(maxVotes, opt.votes);
-	}
+	int total = 0;
+	std::vector<int> votes = CountVotes(total);
+	int maxVotes = *std::max_element(votes.begin(), votes.end());
 
 	if (maxVotes == 0)
 	{
@@ -880,14 +933,14 @@ void MapVoteManager::FinishVote()
 		}
 		RTV_ChatToAllT("Nobody voted. Picking a map at random.");
 		// The only option with a vote, so it wins below.
-		m_options[maps[std::uniform_int_distribution<size_t>(0, maps.size() - 1)(g_rng)]].votes = 1;
+		votes[maps[std::uniform_int_distribution<size_t>(0, maps.size() - 1)(g_rng)]] = 1;
 		maxVotes = 1;
 	}
 
 	std::vector<int> topIndices;
 	for (int i = 0; i < static_cast<int>(m_options.size()); i++)
 	{
-		if (m_options[i].votes == maxVotes)
+		if (votes[i] == maxVotes)
 		{
 			topIndices.push_back(i);
 		}
@@ -896,7 +949,6 @@ void MapVoteManager::FinishVote()
 	int minPct = g_RTVConfig.mapvote.minWinPercentage;
 	if (minPct > 0 && topIndices.size() == 1 && !m_runoffActive && !m_matchEnded)
 	{
-		int total = static_cast<int>(m_playerVotes.size());
 		if (total > 0)
 		{
 			int pct = (maxVotes * 100) / total;
@@ -905,17 +957,17 @@ void MapVoteManager::FinishVote()
 				// The leader alone would make a one-option runoff, so the runner-up joins it.
 				// Below 100% some other option has votes, so a runner-up always exists.
 				int secondVotes = 0;
-				for (const auto &opt : m_options)
+				for (int v : votes)
 				{
-					if (opt.votes < maxVotes)
+					if (v < maxVotes)
 					{
-						secondVotes = std::max(secondVotes, opt.votes);
+						secondVotes = std::max(secondVotes, v);
 					}
 				}
 				std::vector<int> runoffIndices = topIndices;
 				for (int i = 0; i < static_cast<int>(m_options.size()); i++)
 				{
-					if (secondVotes > 0 && m_options[i].votes == secondVotes)
+					if (secondVotes > 0 && votes[i] == secondVotes)
 					{
 						runoffIndices.push_back(i);
 					}
@@ -994,8 +1046,7 @@ void MapVoteManager::ApplyExtendWin(int minutes)
 	// The cap moved between building the option and the vote ending,
 	// so the map still needs somewhere to go.
 	RTV_ChatToAllT("Map is ending soon - starting the next-map vote...");
-	g_RTVManager.OnVoteStarted();
-	StartVote(false, g_NominateManager.GetNominations());
+	StartVote(false);
 }
 
 void MapVoteManager::StartRunoff(const std::vector<int> &tiedIndices)
@@ -1003,11 +1054,9 @@ void MapVoteManager::StartRunoff(const std::vector<int> &tiedIndices)
 	std::vector<VoteOption> runoffOpts;
 	for (int idx : tiedIndices)
 	{
-		VoteOption opt = m_options[idx];
-		opt.votes = 0;
-		runoffOpts.push_back(opt);
+		runoffOpts.push_back(m_options[idx]);
 	}
-	m_options = runoffOpts;
+	m_options = std::move(runoffOpts);
 	m_playerVotes.clear();
 	m_dismissed.clear();
 	m_runoffActive = true;
@@ -1022,14 +1071,13 @@ void MapVoteManager::ScheduleChange(const VoteOption &winner, int delaySecs)
 {
 	m_changeScheduled = true;
 	m_changeAttempts = 0;
-	g_RTVManager.OnMapChangeScheduled();
 
 	MapEntry captured = winner.entry;
-	m_scheduledMap = captured.mapName;
 
 	// Covers the map ending on its own before the changelevel below lands,
 	// and stops cs2kz-metamod filling nextlevel with the launch map instead of the winner.
-	SetNextLevel(captured);
+	const std::string nextLevel = SetNextLevel(captured);
+	m_scheduledMap = nextLevel.empty() ? captured.mapName : nextLevel;
 
 	m_downloadReady = false;
 	m_changeTimerId = g_Timers.CreateTimer(static_cast<float>(delaySecs), [this, captured]() { BeginMapChange(captured); });
@@ -1060,12 +1108,23 @@ void MapVoteManager::BeginMapChange(const MapEntry &entry)
 
 	if (fileId == 0 || m_downloadReady || mmu::workshop::IsReady(fileId))
 	{
-		DoMapChange(entry);
-		ArmChangeFailureTimer(entry, 30.0f);
+		ChangeMap(entry);
 		return;
 	}
 
 	WaitForWorkshopMap(entry);
+}
+
+void MapVoteManager::ChangeMap(const MapEntry &entry)
+{
+	if (!DoMapChange(entry))
+	{
+		MMU_LOG_WARN("Not changing to '%s' (%s): the name cannot go into a console command.\n", entry.mapName.c_str(), entry.workshopId.c_str());
+		RTV_ChatToAllT("%s could not be loaded. Staying on the current map.", MapLabel(entry));
+		GiveBackChange(entry);
+		return;
+	}
+	ArmChangeFailureTimer(entry, 30.0f);
 }
 
 bool MapVoteManager::WaitForWorkshopMap(const MapEntry &entry)
@@ -1080,7 +1139,8 @@ bool MapVoteManager::WaitForWorkshopMap(const MapEntry &entry)
 	{
 		MMU_LOG_WARN("Workshop map '%s' (%s) is not installed and waiting is disabled, abandoning the change.\n", entry.mapName.c_str(),
 					 entry.workshopId.c_str());
-		AbortChange(entry);
+		RTV_ChatToAllT("%s could not be downloaded. Staying on the current map.", MapLabel(entry));
+		GiveBackChange(entry);
 		return false;
 	}
 
@@ -1088,7 +1148,8 @@ bool MapVoteManager::WaitForWorkshopMap(const MapEntry &entry)
 	if (!m_pendingDownload.Begin(fileId, static_cast<float>(g_RTVConfig.mapvote.workshopDownloadTimeout)))
 	{
 		MMU_LOG_WARN("Workshop map '%s' (%s) is not installed and no download could be started.\n", entry.mapName.c_str(), entry.workshopId.c_str());
-		AbortChange(entry);
+		RTV_ChatToAllT("%s could not be downloaded. Staying on the current map.", MapLabel(entry));
+		GiveBackChange(entry);
 		return false;
 	}
 
@@ -1114,7 +1175,7 @@ bool MapVoteManager::WaitForWorkshopMap(const MapEntry &entry)
 					MMU_LOG_WARN("Workshop map '%s' (%llu) is not a CS2 map Steam knows, or its download could not start or failed.\n",
 								 captured.mapName.c_str(), static_cast<unsigned long long>(fileId));
 					RTV_ChatToAllT("%s could not be downloaded. Staying on the current map.", MapLabel(captured));
-					AbortChange(captured);
+					GiveBackChange(captured);
 					break;
 				case mmu::workshop::PendingDownload::Status::Settled:
 					g_Timers.KillTimer(m_downloadTimerId);
@@ -1125,8 +1186,7 @@ bool MapVoteManager::WaitForWorkshopMap(const MapEntry &entry)
 						m_downloadReady = true;
 						break;
 					}
-					DoMapChange(captured);
-					ArmChangeFailureTimer(captured, 30.0f);
+					ChangeMap(captured);
 					break;
 				case mmu::workshop::PendingDownload::Status::TimedOut:
 					g_Timers.KillTimer(m_downloadTimerId);
@@ -1134,7 +1194,7 @@ bool MapVoteManager::WaitForWorkshopMap(const MapEntry &entry)
 					MMU_LOG_WARN("Workshop map '%s' (%llu) did not download in time, staying on the current map.\n", captured.mapName.c_str(),
 								 static_cast<unsigned long long>(fileId));
 					RTV_ChatToAllT("%s could not be downloaded in time. Staying on the current map.", MapLabel(captured));
-					AbortChange(captured);
+					GiveBackChange(captured);
 					break;
 				case mmu::workshop::PendingDownload::Status::Announce:
 					if (m_pendingDownload.Percent(percent))
@@ -1152,8 +1212,8 @@ bool MapVoteManager::WaitForWorkshopMap(const MapEntry &entry)
 	return true;
 }
 
-// Hands the map back to the players rather than leaving a change half-scheduled.
-void MapVoteManager::AbortChange(const MapEntry &failed)
+// Nominations stay, as after an admin cancel: the failed map is kept off the ballot by m_failedMaps.
+void MapVoteManager::GiveBackChange(const MapEntry &failed)
 {
 	g_Timers.KillTimer(m_changeTimerId);
 	m_changeTimerId = -1;
@@ -1163,12 +1223,16 @@ void MapVoteManager::AbortChange(const MapEntry &failed)
 	g_Timers.KillTimer(m_failureTimerId);
 	m_failureTimerId = -1;
 
+	ClearNextLevelIfNamed(m_scheduledMap.c_str());
+	m_scheduledMap.clear();
+	// Else the next map change, whoever makes it, would be taken for this workshop map.
+	s_changingToWorkshopId.clear();
+
 	m_failedMaps.insert(failed.mapName);
 	m_changeScheduled = false;
 	m_voteActive = false;
 	// Also re-arms the end-of-map vote.
 	g_RTVManager.OnVoteCancelled();
-	g_NominateManager.Reset();
 }
 
 // Fires when OnLevelInit hasn't arrived in time, meaning the change never took.
@@ -1196,31 +1260,12 @@ void MapVoteManager::ArmChangeFailureTimer(const MapEntry &entry, float timeout)
 			if (++m_changeAttempts < kMaxChangeAttempts)
 			{
 				MMU_LOG_WARN("Map change to '%s' did not take, retrying (%d/%d).\n", entry.mapName.c_str(), m_changeAttempts + 1, kMaxChangeAttempts);
-				DoMapChange(entry);
-				ArmChangeFailureTimer(entry, 30.0f);
+				ChangeMap(entry);
 				return;
 			}
 
 			MMU_LOG_WARN("Map change to '%s' failed %d time(s) - resetting vote state.\n", entry.mapName.c_str(), kMaxChangeAttempts);
-			ClearNextLevelIfNamed(entry.mapName.c_str());
-			m_failedMaps.insert(entry.mapName);
-			m_changeScheduled = false;
-			m_voteActive = false;
-			g_RTVManager.OnVoteCancelled();
-			g_NominateManager.Reset();
+			RTV_ChatToAllT("%s could not be loaded. Staying on the current map.", MapLabel(entry));
+			GiveBackChange(entry);
 		});
-}
-
-void MapVoteManager::NotifyMapChangeSucceeded()
-{
-	g_Timers.KillTimer(m_failureTimerId);
-	m_failureTimerId = -1;
-}
-
-void MapVoteManager::ExecuteMapChange(const VoteOption &winner)
-{
-	if (!winner.entry.mapName.empty())
-	{
-		DoMapChange(winner.entry);
-	}
 }

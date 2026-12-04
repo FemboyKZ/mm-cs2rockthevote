@@ -23,10 +23,8 @@ struct VoteOption
 	// A copy, since a dynamic map added mid-vote can reallocate the map list under a pointer.
 	MapEntry entry; // set only for Map options
 	VoteOptionKind kind = VoteOptionKind::Map;
-	std::string label;    // map display name, or a phrase key for the other kinds
-	std::string announce; // chat-safe text for the "X voted for Y" lines
+	std::string label; // map display name, or a phrase key for the other kinds
 	int extendMinutes = 0;
-	int votes = 0;
 };
 
 class MapVoteManager
@@ -37,7 +35,7 @@ public:
 
 	// Start a vote. isRTV=true adds a "Don't Change" option.
 	// Uses nominations first, fills remainder with random maps.
-	void StartVote(bool isRTV, const std::vector<std::string> &nominations);
+	void StartVote(bool isRTV);
 
 	// Returns whether a vote is currently in progress
 	bool IsVoteActive() const
@@ -66,11 +64,11 @@ public:
 	// Also by workshop id: an entry looked up on Steam is named by its page title.
 	bool IsCurrentMap(const MapEntry &entry) const;
 
-	// Called from OnLevelInit to cancel the failure-detection timer (change succeeded)
-	void NotifyMapChangeSucceeded();
-
 	// Re-open the vote menu for a player (e.g. they typed !rtv while vote runs)
 	void ShowVoteMenuToPlayer(int slot, bool quiet = false);
+
+	// Eligible and, with mm-cs2whitelist loaded, whitelisted. `tell` says why not.
+	bool CanVote(int slot, bool tell = false) const;
 
 	void CommandVote(int slot);
 
@@ -119,10 +117,10 @@ private:
 	std::unordered_set<std::string> m_failedMaps;
 	// Newest last.
 	std::vector<RecentMap> m_recentMaps;
-	// Clean name of the scheduled winner, so a cancel can take the nextlevel backstop back down.
+	// The name the change put in nextlevel (else the winner's clean name), so a cancel can take the backstop back down.
 	std::string m_scheduledMap;
 	std::vector<VoteOption> m_options;
-	std::unordered_map<int, int> m_playerVotes; // slot -> option index
+	std::unordered_map<int, int> m_playerVotes; // slot -> option index, the only tally
 	std::unordered_set<int> m_dismissed;        // closed the vote menu without voting
 
 	// Timers
@@ -134,6 +132,10 @@ private:
 	float m_voteEndTime = 0.0f;
 
 	void BuildOptions(const std::vector<std::string> &nominations, bool includeNoChange);
+	// Per option, the ballots of players who can still vote. `total` gets their sum.
+	std::vector<int> CountVotes(int &total) const;
+	// Per recipient, since the no-change and extend labels are phrase keys.
+	void AnnounceBallot(const char *phrase, int voter, const VoteOption &opt) const;
 	void ArmVoteTimers();
 	void ApplyExtendWin(int minutes);
 	void SendVoteMenuToAll();
@@ -145,15 +147,17 @@ private:
 	void SendChoiceReminders();
 	void FinishVote();
 	void StartRunoff(const std::vector<int> &tiedIndices);
-	void ExecuteMapChange(const VoteOption &winner);
 	void ScheduleChange(const VoteOption &winner, int delaySecs);
+	// Gives the change back when the map's name cannot go into a console command.
+	void ChangeMap(const MapEntry &entry);
 	void ArmChangeFailureTimer(const MapEntry &entry, float timeout);
 
 	// host_workshop_map on an addon that isn't on disk drops the server onto the "error" map,
 	// so an absent winner is downloaded first and only then loaded.
 	void BeginMapChange(const MapEntry &entry);
 	bool WaitForWorkshopMap(const MapEntry &entry);
-	void AbortChange(const MapEntry &failed);
+	// Hands the map back to the players rather than leaving a change half-scheduled.
+	void GiveBackChange(const MapEntry &failed);
 
 	int m_downloadTimerId = -1;
 	bool m_downloadReady = false;
@@ -163,7 +167,7 @@ private:
 	static constexpr int kMaxChangeAttempts = 2;
 	int m_changeAttempts = 0;
 
-	// Choose random maps (excluding currentMap and already-chosen ones)
+	// Choose random maps (excluding currentMap, off-list lookups and already-chosen ones)
 	std::vector<const MapEntry *> PickRandomMaps(int count, const std::vector<std::string> &exclude) const;
 	// Prefers maps on disk: a download would outlast the engine's change.
 	const MapEntry *PickMatchEndMap() const;

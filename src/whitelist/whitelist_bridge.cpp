@@ -7,11 +7,9 @@ static mmu::InterfaceBridge<ICS2Whitelist> s_whitelist(CS2WHITELIST_INTERFACE);
 
 void RTV_WhitelistBridge_Init()
 {
-	if (s_whitelist.Refresh() == mmu::BridgeChange::Loaded)
-	{
-		MMU_LOG_INFO("mm-cs2whitelist found - RTV restricted to whitelisted players.\n");
-	}
-	else
+	// A whitelist loaded after us was already reported by OnPluginLoad's refresh.
+	RTV_WhitelistBridge_Refresh();
+	if (!s_whitelist)
 	{
 		MMU_LOG_WARN("mm-cs2whitelist not found - RTV available to all players.\n");
 	}

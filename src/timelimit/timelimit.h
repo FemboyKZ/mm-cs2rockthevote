@@ -39,7 +39,7 @@ public:
 	// `seconds` goes negative once the limit has already passed, which callers still need to act on.
 	bool GetTimeLeftSeconds(float &seconds) const;
 
-	// Minutes that still fit under the convar max, or -1 when it has no max.
+	// Minutes that still fit under the convar max, or -1 when it has no max. 0 also when no limit applies.
 	int GetHeadroomMinutes() const;
 
 	bool ExtendLimitReached() const;
@@ -61,9 +61,6 @@ private:
 };
 
 extern RTVTimeLimit g_RTVTimeLimit;
-
-// Shared handler behind !extend and mm_extend. minutes <= 0 uses the configured default.
-void RTV_CommandExtend(int slot, int minutes);
 
 void RTV_AnnounceExtend(const ExtendResult &res);
 

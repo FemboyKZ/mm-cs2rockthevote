@@ -13,103 +13,44 @@
 #include <cctype>
 #include <chrono>
 #include <cstdio>
-#include <cstring>
 #include <memory>
-#include <sstream>
 #include <unordered_set>
+
+#include <tier0/tier0_strtools.h>
 
 MapLister g_MapLister;
 
-// Returns true if DisplayKzTiers is set to anything other than off/none.
-// outMode receives the lowercased config value.
-static bool TierDisplayEnabled(std::string &outMode)
+// False when DisplayKzTiers is off/none.
+static bool TierDisplayEnabled()
 {
-	outMode = str::ToLower(g_RTVConfig.general.displayKzTiers);
-	return !(outMode.empty() || outMode == "off" || outMode == "none" || outMode == "0");
+	const std::string &mode = g_RTVConfig.general.displayKzTiers;
+	return !(mode.empty() || mode == "off" || mode == "none" || mode == "0");
 }
 
-// CS2KZ nub_tier name -> integer (1-10). Returns 0 for unknown.
+// CS2KZ nub_tier names, tier 1 first.
+static const char *const kTierNames[] = {"very-easy", "easy",    "medium", "advanced",   "hard",
+										 "very-hard", "extreme", "death",  "unfeasible", "impossible"};
+static constexpr int kTierCount = static_cast<int>(std::size(kTierNames));
+
+// 0 for an unknown name.
 static int TierNameToInt(const std::string &tierStr)
 {
-	if (tierStr == "very-easy")
+	for (int i = 0; i < kTierCount; i++)
 	{
-		return 1;
-	}
-	if (tierStr == "easy")
-	{
-		return 2;
-	}
-	if (tierStr == "medium")
-	{
-		return 3;
-	}
-	if (tierStr == "advanced")
-	{
-		return 4;
-	}
-	if (tierStr == "hard")
-	{
-		return 5;
-	}
-	if (tierStr == "very-hard")
-	{
-		return 6;
-	}
-	if (tierStr == "extreme")
-	{
-		return 7;
-	}
-	if (tierStr == "death")
-	{
-		return 8;
-	}
-	if (tierStr == "unfeasible")
-	{
-		return 9;
-	}
-	if (tierStr == "impossible")
-	{
-		return 10;
+		if (tierStr == kTierNames[i])
+		{
+			return i + 1;
+		}
 	}
 	return 0;
-}
-
-// Integer tier (1-10) -> CS2KZ tier name.
-static const char *IntToTierName(int tier)
-{
-	switch (tier)
-	{
-		case 1:
-			return "very-easy";
-		case 2:
-			return "easy";
-		case 3:
-			return "medium";
-		case 4:
-			return "advanced";
-		case 5:
-			return "hard";
-		case 6:
-			return "very-hard";
-		case 7:
-			return "extreme";
-		case 8:
-			return "death";
-		case 9:
-			return "unfeasible";
-		case 10:
-			return "impossible";
-		default:
-			return "";
-	}
 }
 
 // Render a tier per KzTierFormat: "text" -> tier name, otherwise the number.
 static std::string FormatTier(int tier)
 {
-	if (str::ToLower(g_RTVConfig.general.kzTierFormat) == "text")
+	if (g_RTVConfig.general.kzTierFormat == "text" && tier >= 1 && tier <= kTierCount)
 	{
-		return IntToTierName(tier);
+		return kTierNames[tier - 1];
 	}
 	return std::to_string(tier);
 }
@@ -143,11 +84,6 @@ static const char *TierColorCode(int tier)
 		default:
 			return CHAT_COLOR_DEFAULT;
 	}
-}
-
-std::string MapLister::StripAnnotation(const std::string &displayName)
-{
-	return mmu::StripMapAnnotation(displayName);
 }
 
 // The 1-10 number after `label` in a lowercased annotation ("t3", "ckz: 3", "vnl 4"), 0 without one.
@@ -224,6 +160,8 @@ void MapLister::LoadForMap(const char *path)
 		// Left over from file mode.
 		m_maps.clear();
 	}
+	// Off-pool nominations end with the map, so BuildPool must not carry them over.
+	std::erase_if(m_maps, [](const MapEntry &e) { return e.dynamic; });
 	// Mode 2 has maplist.txt alone until the API answers.
 	BuildPool();
 	if (NeedsRefresh())
@@ -413,9 +351,9 @@ int MapLister::LoadFromFile(const char *path)
 		ApplyCachedTiers(e);
 	}
 
-	// Fetch CS2KZ tiers for display if enabled and not yet cached.
-	std::string tierMode;
-	if (TierDisplayEnabled(tierMode) && m_tierCache.empty())
+	// Fetch CS2KZ tiers for display if enabled and not cached, or cached a pool refresh ago.
+	if (TierDisplayEnabled()
+		&& (m_tierCache.empty() || std::chrono::steady_clock::now() - m_tiersFetched >= std::chrono::seconds(kRefreshIntervalSeconds)))
 	{
 		FetchTiersAsync();
 	}
@@ -465,6 +403,9 @@ int MapLister::Reload()
 		return -1;
 	}
 
+	// An admin reload is how new maps arrive, so check them now.
+	m_validated = false;
+
 	// Keep off-list nominations resolvable, as ApplyPool does.
 	std::vector<MapEntry> old = std::move(m_maps);
 	int count = LoadFromFile(m_lastPath.c_str());
@@ -480,14 +421,9 @@ int MapLister::Reload()
 
 const MapEntry *MapLister::FindExact(const std::string &name) const
 {
-	std::string lower = str::ToLower(name);
 	for (const auto &entry : m_maps)
 	{
-		if (str::ToLower(entry.displayName) == lower)
-		{
-			return &entry;
-		}
-		if (str::ToLower(entry.mapName) == lower)
+		if (V_stricmp(entry.displayName.c_str(), name.c_str()) == 0 || V_stricmp(entry.mapName.c_str(), name.c_str()) == 0)
 		{
 			return &entry;
 		}
@@ -497,11 +433,10 @@ const MapEntry *MapLister::FindExact(const std::string &name) const
 
 std::vector<const MapEntry *> MapLister::FindMatching(const std::string &query) const
 {
-	std::string lower = str::ToLower(query);
 	std::vector<const MapEntry *> results;
 	for (const auto &entry : m_maps)
 	{
-		if (str::ToLower(entry.displayName).find(lower) != std::string::npos || str::ToLower(entry.mapName).find(lower) != std::string::npos)
+		if (V_stristr(entry.displayName.c_str(), query.c_str()) || V_stristr(entry.mapName.c_str(), query.c_str()))
 		{
 			results.push_back(&entry);
 		}
@@ -546,20 +481,26 @@ const MapEntry *MapLister::FindByWorkshopId(const std::string &workshopId) const
 
 const MapEntry *MapLister::AddDynamicMap(const MapEntry &entry)
 {
-	// Avoid duplicates
-	const MapEntry *existing = FindExact(entry.mapName);
-	if (!existing && !entry.workshopId.empty())
+	if (const MapEntry *sameId = entry.workshopId.empty() ? nullptr : FindByWorkshopId(entry.workshopId))
 	{
-		existing = FindByWorkshopId(entry.workshopId);
+		return sameId;
 	}
-	if (existing)
+	const MapEntry *sameName = FindExact(entry.mapName);
+	if (sameName && (entry.workshopId.empty() || sameName->workshopId == entry.workshopId))
 	{
-		return existing;
+		return sameName;
 	}
 
 	m_maps.push_back(entry);
-	m_maps.back().dynamic = true;
-	return &m_maps.back();
+	MapEntry &added = m_maps.back();
+	added.dynamic = true;
+	// A Steam page title can repeat another map's name, and nominations are kept by name.
+	if (sameName)
+	{
+		added.mapName += " (" + added.workshopId + ")";
+		added.displayName = added.mapName;
+	}
+	return &added;
 }
 
 // Percent-encode a query parameter value, so a space, '#' or '&' in a map name cannot break or extend the URL.
@@ -690,12 +631,12 @@ void MapLister::LookupByWorkshopIdAsync(const std::string &workshopId, std::func
 					   // 2) Fallback: Steam GetPublishedFileDetails
 					   std::string steamUrl = "https://api.steampowered.com/ISteamRemoteStorage/"
 											  "GetPublishedFileDetails/v1/";
+					   // Steam's v1 endpoint uses POST with form-encoded data. The key goes in the body, since URLs end up in logs.
+					   std::string postBody = "itemcount=1&publishedfileids[0]=" + workshopId;
 					   if (!steamKey.empty())
 					   {
-						   steamUrl += "?key=" + steamKey;
+						   postBody += "&key=" + steamKey;
 					   }
-					   std::string postBody = "itemcount=1&publishedfileids[0]=" + workshopId;
-					   // Steam's v1 endpoint uses POST with form-encoded data.
 					   mmu::http::PostForm(
 						   steamUrl, postBody,
 						   [workshopId, callback](bool ok2, std::string body2)
@@ -924,8 +865,15 @@ void MapLister::GenerateMaplistAsync(const std::string &outputPath) const
 
 			MMU_LOG_INFO("Wrote %d maps to '%s'.\n", static_cast<int>(maps.size()), out.c_str());
 
-			// The load that triggered this found no file, so nothing is in memory yet.
-			mmu::http::QueueMainThread([out]() { g_MapLister.LoadFromFile(out.c_str()); });
+			// The load that triggered this found no file, so nothing is in memory yet. Unless the server has since switched to the API pool.
+			mmu::http::QueueMainThread(
+				[out]()
+				{
+					if (!g_MapLister.UsesApiPool())
+					{
+						g_MapLister.LoadFromFile(out.c_str());
+					}
+				});
 		});
 }
 
@@ -972,6 +920,7 @@ void MapLister::FetchTiersAsync()
 					{
 						ApplyCachedTiers(e);
 					}
+					m_tiersFetched = std::chrono::steady_clock::now();
 					m_tierFetchInFlight.store(false);
 					MMU_LOG_INFO("Loaded CS2KZ tiers for %d maps.\n", static_cast<int>(cache->size()));
 				});
@@ -1005,11 +954,11 @@ void SortMapsByName(std::vector<const MapEntry *> &maps)
 void MapLister::TierModes(bool &classic, bool &vanilla)
 {
 	classic = vanilla = false;
-	std::string mode;
-	if (!TierDisplayEnabled(mode))
+	if (!TierDisplayEnabled())
 	{
 		return;
 	}
+	const std::string &mode = g_RTVConfig.general.displayKzTiers;
 	classic = (mode == "both" || mode == "classic" || mode == "ckz");
 	vanilla = (mode == "both" || mode == "vanilla" || mode == "vnl");
 	if (!classic && !vanilla)
@@ -1135,11 +1084,13 @@ int MapLister::TierCells() const
 std::string MapLister::GetNameAndCells(const MapEntry &e, int columns, std::vector<std::string> &cells) const
 {
 	cells.clear();
-	std::string tiers;
-	std::string name = GetNameAndTiers(e, false, tiers);
-	if (tiers.empty())
+	bool classic = false;
+	bool vanilla = false;
+	TierModes(classic, vanilla);
+	// As GetNameAndTiers: the clean name only beside tiers.
+	if (!(classic && !e.classicTiers.empty()) && !(vanilla && !e.vanillaTiers.empty()))
 	{
-		return name;
+		return e.displayName.empty() ? e.mapName : e.displayName;
 	}
 
 	auto mode = [&](const std::vector<int> &modeTiers)
@@ -1149,9 +1100,6 @@ std::string MapLister::GetNameAndCells(const MapEntry &e, int columns, std::vect
 			cells.push_back(i < modeTiers.size() ? TierColorCode(modeTiers[i]) + std::to_string(modeTiers[i]) : std::string());
 		}
 	};
-	bool classic = false;
-	bool vanilla = false;
-	TierModes(classic, vanilla);
 	if (classic)
 	{
 		mode(e.classicTiers);
@@ -1160,7 +1108,7 @@ std::string MapLister::GetNameAndCells(const MapEntry &e, int columns, std::vect
 	{
 		mode(e.vanillaTiers);
 	}
-	return name;
+	return e.mapName.empty() ? e.displayName : e.mapName;
 }
 
 std::vector<std::string> MapLister::GetTierDetails(const MapEntry &e) const
@@ -1170,7 +1118,12 @@ std::vector<std::string> MapLister::GetTierDetails(const MapEntry &e) const
 	TierModes(classic, vanilla);
 	const size_t courses = std::max(classic ? e.classicTiers.size() : 0, vanilla ? e.vanillaTiers.size() : 0);
 	std::vector<std::string> lines;
-	for (size_t i = 0; courses > MAX_COURSES && i < courses; i++)
+	// The row's cells already show them all.
+	if (courses <= MAX_COURSES)
+	{
+		return lines;
+	}
+	for (size_t i = 0; i < courses; i++)
 	{
 		std::string line = "#" + std::to_string(i + 1);
 		auto mode = [&](const char *label, const std::vector<int> &tiers)
@@ -1207,8 +1160,17 @@ std::string MapLister::GetDisplayLabel(const MapEntry &e, bool colorize, const c
 	return name + suffix;
 }
 
-void MapLister::ValidateMapsAsync() const
+void MapLister::ValidateMapsAsync()
 {
+	// File mode loads the list every map, and a map does not die that often.
+	const auto now = std::chrono::steady_clock::now();
+	if (m_validated && now - m_lastValidation < std::chrono::seconds(kRefreshIntervalSeconds))
+	{
+		return;
+	}
+	m_validated = true;
+	m_lastValidation = now;
+
 	// Build list of workshop maps to validate
 	std::vector<MapEntry> workshopMaps;
 	for (const auto &e : m_maps)
@@ -1231,19 +1193,17 @@ void MapLister::ValidateMapsAsync() const
 		int end = std::min(start + BATCH, static_cast<int>(workshopMaps.size()));
 		std::vector<MapEntry> batch(workshopMaps.begin() + start, workshopMaps.begin() + end);
 
-		std::string postBody = "itemcount=" + std::to_string(batch.size());
+		// The key goes in the body, since URLs end up in logs.
+		std::string postBody = "key=" + g_RTVConfig.general.steamApiKey + "&itemcount=" + std::to_string(batch.size());
 		for (int i = 0; i < static_cast<int>(batch.size()); i++)
 		{
 			postBody += "&publishedfileids[" + std::to_string(i) + "]=" + batch[i].workshopId;
 		}
 
-		std::string apiKey = g_RTVConfig.general.steamApiKey;
 		std::string webhook = g_RTVConfig.discord.webhookUrl;
 
 		mmu::http::PostForm("https://api.steampowered.com/ISteamRemoteStorage/"
-							"GetPublishedFileDetails/v1/"
-							"?key="
-								+ apiKey,
+							"GetPublishedFileDetails/v1/",
 							postBody,
 							[batch, webhook](bool ok, std::string body)
 							{

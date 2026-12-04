@@ -6,21 +6,11 @@ RTVTimerSystem g_Timers;
 
 int RTVTimerSystem::CreateTimer(float delay, TimerCallback callback, float interval)
 {
-	// Negative would read as an absolute time below.
-	delay = std::max(delay, 0.0f);
-
 	TimerEntry entry;
 	entry.id = m_nextId++;
-	entry.executeTime = 0.0f; // will be resolved on first Process() call
+	entry.delay = std::max(delay, 0.0f);
 	entry.interval = interval;
 	entry.callback = std::move(callback);
-	entry.killed = false;
-
-	entry.executeTime = -(delay); // negative  -> "not yet initialised"
-	if (delay == 0.0f)
-	{
-		entry.executeTime = -0.001f;
-	}
 
 	m_timers.push_back(std::move(entry));
 	return m_timers.back().id;
@@ -69,12 +59,11 @@ void RTVTimerSystem::Process(float curtime)
 			continue;
 		}
 
-		// If the entry's executeTime is negative it hasn't been initialised yet;
-		// set it relative to the current game time.
-		if (entry.executeTime <= 0.0f)
+		// CreateTimer has no game time, so the first Process brings it.
+		if (!entry.armed)
 		{
-			float delay = -entry.executeTime; // recover the original delay
-			entry.executeTime = curtime + delay;
+			entry.armed = true;
+			entry.executeTime = curtime + entry.delay;
 			continue; // fire no earlier than one tick from now
 		}
 

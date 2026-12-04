@@ -2,12 +2,9 @@
 #include "utils/chat_colors.h"
 #include "utils/str.h"
 #include "utils/kv_parser.h"
-#include "utils/log.h"
 
 #include <algorithm>
 #include <cstdlib>
-#include <cstring>
-#include <fstream>
 #include <string>
 
 RTVConfig g_RTVConfig;
@@ -220,11 +217,11 @@ static void ConfigHandler(const std::string &section, const std::string &key, co
 		}
 		else if (k == "displaykztiers")
 		{
-			cfg->general.displayKzTiers = value;
+			cfg->general.displayKzTiers = str::ToLower(value);
 		}
 		else if (k == "kztierformat")
 		{
-			cfg->general.kzTierFormat = value;
+			cfg->general.kzTierFormat = str::ToLower(value);
 		}
 		else if (mmu::config::ApplyGeneralKey(cfg->general, k, value) || mmu::config::ApplyLogKey(cfg->log, k, value))
 		{
@@ -298,7 +295,8 @@ bool RTV_LoadConfig(const char *path, RTVConfig &config)
 	}
 
 	fresh.mapvote.voteDuration = std::max(fresh.mapvote.voteDuration, 1);
-	fresh.rtv.votePercentage = std::min(fresh.rtv.votePercentage, 100);
+	fresh.mapvote.mapChangeDelay = std::max(fresh.mapvote.mapChangeDelay, 0);
+	fresh.rtv.votePercentage = std::clamp(fresh.rtv.votePercentage, 0, 100);
 
 	config = std::move(fresh);
 	mmu::config::ApplyLogBlock(config.log);

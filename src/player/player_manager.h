@@ -5,10 +5,7 @@
 #include "game/players.h"
 #include <string>
 
-struct PlayerInfo : mmu::Player
-{
-	int teamNum = 0; // 1=spec, 2=T, 3=CT (refreshed from the controller in GetEligiblePlayerCount)
-};
+using PlayerInfo = mmu::Player;
 
 class RTVPlayerManager : public mmu::Players<PlayerInfo>
 {
@@ -21,9 +18,11 @@ public:
 
 	// Number of connected non-fake players eligible to vote
 	// (spec excluded if general.includeSpectator = false).
-	// Refreshes each counted player's teamNum from their controller.
-	int GetEligiblePlayerCount();
-	bool IsEligible(int slot);
+	int GetEligiblePlayerCount() const;
+	bool IsEligible(int slot) const;
+
+	// From the controller, 0 without one. 1=spec, 2=T, 3=CT.
+	static int GetTeam(int slot);
 
 	// False for spectators and dead players alike, both are observers on the client.
 	bool IsAlive(int slot);

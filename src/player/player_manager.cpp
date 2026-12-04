@@ -22,21 +22,22 @@ int RTVPlayerManager::GetHumanPlayerCount() const
 	return Count([](const PlayerInfo &p) { return p.inGame && !p.fakePlayer; });
 }
 
-bool RTVPlayerManager::IsEligible(int slot)
+int RTVPlayerManager::GetTeam(int slot)
 {
-	PlayerInfo *p = Get(slot);
-	if (!p || !p->connected || !p->inGame || p->fakePlayer)
+	CCSPlayerController *controller = CCSPlayerController::FromSlot(slot);
+	return controller ? controller->m_iTeamNum() : 0;
+}
+
+bool RTVPlayerManager::IsEligible(int slot) const
+{
+	const PlayerInfo *p = Get(slot);
+	if (!p || !p->inGame || p->fakePlayer)
 	{
 		return false;
 	}
 
 	// Read live rather than tracking team changes, the controller is the only source that cannot go stale.
-	if (CCSPlayerController *controller = CCSPlayerController::FromSlot(slot))
-	{
-		p->teamNum = controller->m_iTeamNum();
-	}
-
-	return g_RTVConfig.general.includeSpectator || p->teamNum != CS_TEAM_SPECTATOR;
+	return g_RTVConfig.general.includeSpectator || GetTeam(slot) != CS_TEAM_SPECTATOR;
 }
 
 bool RTVPlayerManager::IsAlive(int slot)
@@ -45,7 +46,7 @@ bool RTVPlayerManager::IsAlive(int slot)
 	return controller && controller->m_bPawnIsAlive();
 }
 
-int RTVPlayerManager::GetEligiblePlayerCount()
+int RTVPlayerManager::GetEligiblePlayerCount() const
 {
 	int count = 0;
 	for (int slot = 0; slot < MAXPLAYERS; slot++)

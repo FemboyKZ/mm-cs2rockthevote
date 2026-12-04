@@ -42,9 +42,21 @@
 	{
 		"en"	"{red}A map change is already scheduled."
 	}
+	"A vote is already in progress."
+	{
+		"en"	"{red}A vote is already in progress."
+	}
+	"This command is for players only."
+	{
+		"en"	"{red}This command is for players only."
+	}
 	"Spectators can't rock the vote."
 	{
 		"en"	"{red}Spectators can't rock the vote."
+	}
+	"Spectators can't vote."
+	{
+		"en"	"{red}Spectators can't vote."
 	}
 	"RTV is not available yet. Wait %d more second(s)."
 	{
@@ -72,17 +84,9 @@
 	}
 
 	// Nominations
-	"Nominations are disabled."
-	{
-		"en"	"{red}Nominations are disabled."
-	}
 	"Nominations are currently disabled."
 	{
 		"en"	"{red}Nominations are currently disabled."
-	}
-	"You don't have permission to nominate."
-	{
-		"en"	"{red}You don't have permission to nominate."
 	}
 	"You don't have permission to nominate workshop maps by ID."
 	{
@@ -291,6 +295,10 @@
 	"%s could not be downloaded. Staying on the current map."
 	{
 		"en"	"%s{red} could not be downloaded. Staying on the current map."
+	}
+	"%s could not be loaded. Staying on the current map."
+	{
+		"en"	"%s{red} could not be loaded. Staying on the current map."
 	}
 
 	// Admin: map list, map pool and config reloads

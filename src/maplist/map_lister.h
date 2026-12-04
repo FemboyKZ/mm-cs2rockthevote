@@ -69,7 +69,8 @@ public:
 	int Reload();
 
 	// Dynamically add a map (from API lookup / off-maplist nomination).
-	// Does not write to disk. Returns pointer to the entry.
+	// Does not write to disk. Returns pointer to the entry, the existing one for a known workshop id or name.
+	// Never picked at random, and dropped when the map changes.
 	const MapEntry *AddDynamicMap(const MapEntry &entry);
 
 	const std::vector<MapEntry> &GetMaps() const
@@ -90,11 +91,6 @@ public:
 	// Returns nullptr if no match or multiple matches (caller should show menu).
 	// outMatches is populated with all partial matches when nullptr is returned.
 	const MapEntry *Resolve(const std::string &input, std::vector<const MapEntry *> *outMatches) const;
-
-	bool IsLoaded() const
-	{
-		return !m_maps.empty();
-	}
 
 	// Player-facing label for a map: displayName (or mapName) plus the CS2KZ tier
 	// annotation ("CKZ: x VNL: x") when DisplayKzTiers is enabled.
@@ -117,8 +113,7 @@ public:
 	// The modes DisplayKzTiers shows.
 	static void TierModes(bool &classic, bool &vanilla);
 
-	// Async API lookups (run on background thread; callback on same thread).
-	// DO NOT call game engine APIs from the callback - set a flag and handle on next GameFrame tick.
+	// Async API lookups. The callback runs on the game thread.
 
 	// Look up a map by workshop ID via CS2KZ API, then Steam fallback.
 	// callback(entry) where entry.mapName is empty on failure.
@@ -131,9 +126,9 @@ public:
 	// Called automatically when LoadFromFile() returns missing file.
 	void GenerateMaplistAsync(const std::string &outputPath) const;
 
-	// Validate all workshop maps via Steam API.
+	// Validate all workshop maps via Steam API, at most once per refresh interval unless Reload asks again.
 	// Dead maps are reported to server console and optionally Discord webhook.
-	void ValidateMapsAsync() const;
+	void ValidateMapsAsync();
 
 	// Fetch classic+vanilla tiers for all approved maps from the CS2KZ API into
 	// the tier cache, then apply them to currently loaded maps. Async.
@@ -163,6 +158,10 @@ private:
 	// Cache of CS2KZ tiers keyed by lowercased clean map name -> {classic, vanilla}.
 	// Populated by FetchTiersAsync(); read/written on the game thread only.
 	std::unordered_map<std::string, TierLists> m_tierCache;
+	std::chrono::steady_clock::time_point m_tiersFetched;
+
+	bool m_validated = false;
+	std::chrono::steady_clock::time_point m_lastValidation;
 
 	// True while a tier fetch is in progress. Prevents overlapping API sweeps
 	// when maps change faster than a fetch completes. Set/cleared from both the
@@ -182,9 +181,6 @@ private:
 
 	// Appends to out. False when the file cannot be opened.
 	static bool ReadFile(const char *path, std::vector<MapEntry> &out);
-
-	// Strip the annotation part: "kz_grotto (T3)" -> "kz_grotto"
-	static std::string StripAnnotation(const std::string &displayName);
 };
 
 extern MapLister g_MapLister;

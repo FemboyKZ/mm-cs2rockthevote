@@ -8,10 +8,11 @@
 #include "src/player/player_manager.h"
 #include "src/utils/print_utils.h"
 #include "src/vote/map_vote.h"
+#include "src/whitelist/whitelist_bridge.h"
+#include "utils/str.h"
 
 #include <algorithm>
 #include <cctype>
-#include <cstdio>
 
 NominateManager g_NominateManager;
 
@@ -33,7 +34,7 @@ static bool LooksLikeWorkshopId(const char *s)
 	return len >= 6;
 }
 
-void NominateManager::OnMapStart(const char * /*currentMap*/)
+void NominateManager::OnMapStart()
 {
 	Reset();
 	m_mapSerial++;
@@ -46,7 +47,13 @@ bool NominateManager::CallerStillPresent(int slot, uint64_t steamid64, uint32_t 
 		return false;
 	}
 	const PlayerInfo *pi = g_RTVPlayerManager.Get(slot);
-	return pi && pi->connected && pi->steamid64 == steamid64;
+	return pi && pi->steamid64 == steamid64;
+}
+
+uint64_t NominateManager::CallerId(int slot) const
+{
+	const PlayerInfo *pi = g_RTVPlayerManager.Get(slot);
+	return pi ? pi->steamid64 : 0;
 }
 
 void NominateManager::Reset()
@@ -65,17 +72,18 @@ void NominateManager::OnPlayerDisconnect(int slot)
 
 	for (const auto &mapName : it->second)
 	{
-		auto cnt = m_nomCounts.find(mapName);
-		if (cnt != m_nomCounts.end())
-		{
-			cnt->second.count--;
-			if (cnt->second.count <= 0)
-			{
-				m_nomCounts.erase(cnt);
-			}
-		}
+		DropNomination(mapName);
 	}
 	m_playerNoms.erase(it);
+}
+
+void NominateManager::DropNomination(const std::string &mapName)
+{
+	auto cnt = m_nomCounts.find(mapName);
+	if (cnt != m_nomCounts.end() && --cnt->second.count <= 0)
+	{
+		m_nomCounts.erase(cnt);
+	}
 }
 
 void NominateManager::CommandNominate(int slot, const char *arg)
@@ -86,32 +94,25 @@ void NominateManager::CommandNominate(int slot, const char *arg)
 		return;
 	}
 
-	// flag 0 = open by default.
-	const std::string &nomPerm = g_RTVConfig.permissions.nominate;
-	uint32_t nomFlag = nomPerm.empty() ? 0 : ParseAdminFlagName(nomPerm);
-	if (!g_RTVAdmin.CanUseCommand(slot, "nominate", nomFlag))
+	if (!RTV_WhitelistBridge_IsPlayerAllowed(slot))
 	{
-		RTV_PrintToChatT(slot, "You don't have permission to nominate.");
+		RTV_PrintToChatT(slot, "You must be whitelisted to use RTV.");
 		return;
 	}
 
-	if (!arg || arg[0] == '\0')
+	// A nomination now could not reach the ballot.
+	if (g_MapVoteManager.IsChangeScheduled())
 	{
-		ShowNominateMenu(slot);
+		RTV_PrintToChatT(slot, "A map change is already scheduled.");
+		return;
+	}
+	if (g_MapVoteManager.IsVoteActive())
+	{
+		RTV_PrintToChatT(slot, "A vote is already in progress.");
 		return;
 	}
 
-	// Strip leading and trailing whitespace
-	const char *trimmed = arg;
-	while (*trimmed == ' ' || *trimmed == '\t')
-	{
-		trimmed++;
-	}
-	std::string argStr(trimmed);
-	while (!argStr.empty() && (argStr.back() == ' ' || argStr.back() == '\t'))
-	{
-		argStr.pop_back();
-	}
+	const std::string argStr = str::Trim(arg ? arg : "");
 	arg = argStr.c_str();
 
 	if (!*arg)
@@ -121,24 +122,24 @@ void NominateManager::CommandNominate(int slot, const char *arg)
 	}
 
 	// An API lookup outlives the request: the slot can empty, be reused, or be on the next map by the time it lands.
-	PlayerInfo *caller = g_RTVPlayerManager.Get(slot);
-	uint64_t callerId = caller ? caller->steamid64 : 0;
+	uint64_t callerId = CallerId(slot);
 	uint32_t callerSerial = m_mapSerial;
 
 	if (LooksLikeWorkshopId(arg))
 	{
+		// A listed map needs no off-list permission, whichever way it is named.
+		const MapEntry *existing = g_MapLister.FindByWorkshopId(arg);
+		if (existing)
+		{
+			NominateMap(slot, existing);
+			return;
+		}
+
 		const std::string &extPerm = g_RTVConfig.permissions.nominateExternal;
 		uint32_t extFlag = extPerm.empty() ? 0 : ParseAdminFlagName(extPerm);
 		if (!g_RTVAdmin.CanUseCommand(slot, "nominate_ext", extFlag))
 		{
 			RTV_PrintToChatT(slot, "You don't have permission to nominate workshop maps by ID.");
-			return;
-		}
-
-		const MapEntry *existing = g_MapLister.FindByWorkshopId(arg);
-		if (existing)
-		{
-			NominateMap(slot, existing);
 			return;
 		}
 
@@ -158,11 +159,8 @@ void NominateManager::CommandNominate(int slot, const char *arg)
 													return;
 												}
 												const MapEntry *added = g_MapLister.AddDynamicMap(e);
-												if (added)
-												{
-													MMU_LOG_INFO("Workshop map '%s' added dynamically from API.\n", added->mapName.c_str());
-													NominateMap(slot, added);
-												}
+												MMU_LOG_INFO("Workshop map '%s' added dynamically from API.\n", added->mapName.c_str());
+												NominateMap(slot, added);
 											});
 		return;
 	}
@@ -192,11 +190,8 @@ void NominateManager::CommandNominate(int slot, const char *arg)
 										  if (!e.mapName.empty())
 										  {
 											  const MapEntry *added = g_MapLister.AddDynamicMap(e);
-											  MMU_LOG_INFO("Map '%s' added dynamically from CS2KZ API.\n", e.mapName.c_str());
-											  if (added)
-											  {
-												  NominateMap(slot, added);
-											  }
+											  MMU_LOG_INFO("Map '%s' added dynamically from CS2KZ API.\n", added->mapName.c_str());
+											  NominateMap(slot, added);
 										  }
 										  else
 										  {
@@ -241,53 +236,6 @@ void NominateManager::CommandMaps(int slot) const
 	for (const MapEntry *e : sorted)
 	{
 		RTV_PrintToClient(slot, "  %s", g_MapLister.GetDisplayLabel(*e, false).c_str());
-	}
-}
-
-void NominateManager::CommandReloadMaps(int slot)
-{
-	if (g_MapLister.UsesApiPool())
-	{
-		RTV_PrintToChatT(slot, "Refreshing the map pool from the CS2KZ API...");
-
-		PlayerInfo *caller = g_RTVPlayerManager.Get(slot);
-		uint64_t callerId = caller ? caller->steamid64 : 0;
-		uint32_t callerSerial = m_mapSerial;
-
-		g_MapLister.RefreshAsync(
-			[this, slot, callerId, callerSerial](int count)
-			{
-				// The server console has no slot to go stale.
-				if (slot >= 0 && !CallerStillPresent(slot, callerId, callerSerial))
-				{
-					return;
-				}
-				if (count < 0)
-				{
-					RTV_PrintToChatT(slot, "Failed to refresh the map pool.");
-				}
-				else
-				{
-					RTV_PrintToChatT(slot, "Map pool refreshed. (%d maps)", count);
-				}
-			});
-		return;
-	}
-
-	if (g_MapVoteManager.IsVoteActive() || g_MapVoteManager.IsChangeScheduled())
-	{
-		g_MapVoteManager.CancelVote();
-		RTV_ChatToAllT("Map list reloaded by admin - active vote cancelled.");
-	}
-
-	int count = g_MapLister.Reload();
-	if (count < 0)
-	{
-		RTV_PrintToChatT(slot, "Failed to reload map list.");
-	}
-	else
-	{
-		RTV_PrintToChatT(slot, "Map list reloaded. (%d maps)", count);
 	}
 }
 
@@ -358,16 +306,7 @@ void NominateManager::NominateMap(int slot, const MapEntry *entry)
 	if (limit > 0 && static_cast<int>(playerList.size()) >= limit)
 	{
 		// Remove oldest nomination to make room
-		const std::string &oldest = playerList.front();
-		auto cnt = m_nomCounts.find(oldest);
-		if (cnt != m_nomCounts.end())
-		{
-			cnt->second.count--;
-			if (cnt->second.count <= 0)
-			{
-				m_nomCounts.erase(cnt);
-			}
-		}
+		DropNomination(playerList.front());
 		playerList.erase(playerList.begin());
 	}
 

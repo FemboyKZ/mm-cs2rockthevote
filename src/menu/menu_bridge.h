@@ -47,7 +47,7 @@ struct RTVMenuDef
 	MenuItemCallback onExit; // closed with the exit option
 	bool quiet = false;      // no chat line when the display is refused
 	CS2MenusClient::Show show = CS2MenusClient::Show::Display;
-	// mm-cs2menus panorama page labels skip map prefixes like "kz_", matching SortByName in nominate.cpp.
+	// mm-cs2menus panorama page labels skip map prefixes like "kz_", matching SortMapsByName in map_lister.cpp.
 	bool mapList = false;
 	std::vector<RTVMenuChip> chips;
 	std::function<void(int slot, int chip, int selected)> onChip;

@@ -12,8 +12,10 @@ static constexpr int INVALID_TIMER = -1;
 struct TimerEntry
 {
 	int id = INVALID_TIMER;
-	float executeTime = 0.0f; // game time when next fire should occur
+	float delay = 0.0f;       // until the first fire, counted from the first Process
+	float executeTime = 0.0f; // game time when next fire should occur, once armed
 	float interval = 0.0f;    // 0 = single-fire. >0 = repeating
+	bool armed = false;
 	TimerCallback callback;
 	bool killed = false;
 };
