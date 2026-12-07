@@ -292,6 +292,14 @@
 	{
 		"en"	"%s{red} could not be downloaded in time. Staying on the current map."
 	}
+	"The server lost its connection to Steam, %s will download once it is back."
+	{
+		"en"	"The server lost its connection to Steam, {green}%s{default} will download once it is back."
+	}
+	"%s could not be downloaded, the server has no connection to Steam. Staying on the current map."
+	{
+		"en"	"%s{red} could not be downloaded, the server has no connection to Steam. Staying on the current map."
+	}
 	"%s could not be downloaded. Staying on the current map."
 	{
 		"en"	"%s{red} could not be downloaded. Staying on the current map."

@@ -1196,6 +1196,20 @@ bool MapVoteManager::WaitForWorkshopMap(const MapEntry &entry)
 					RTV_ChatToAllT("%s could not be downloaded in time. Staying on the current map.", MapLabel(captured));
 					GiveBackChange(captured);
 					break;
+				case mmu::workshop::PendingDownload::Status::SteamWaiting:
+					MMU_LOG_WARN("Workshop map '%s' (%llu) waits for the server to reach Steam again.\n", captured.mapName.c_str(),
+								 static_cast<unsigned long long>(fileId));
+					RTV_ChatToAllT("The server lost its connection to Steam, %s will download once it is back.", MapLabel(captured));
+					break;
+				case mmu::workshop::PendingDownload::Status::SteamUnavailable:
+					g_Timers.KillTimer(m_downloadTimerId);
+					m_downloadTimerId = -1;
+					MMU_LOG_WARN("Workshop map '%s' (%llu) could not be downloaded, the server could not reach Steam.\n", captured.mapName.c_str(),
+								 static_cast<unsigned long long>(fileId));
+					RTV_ChatToAllT("%s could not be downloaded, the server has no connection to Steam. Staying on the current map.",
+								   MapLabel(captured));
+					GiveBackChange(captured);
+					break;
 				case mmu::workshop::PendingDownload::Status::Announce:
 					if (m_pendingDownload.Percent(percent))
 					{
