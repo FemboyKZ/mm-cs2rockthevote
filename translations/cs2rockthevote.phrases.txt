@@ -24,10 +24,6 @@
 	{
 		"en"	"{red}Menus need the mm-cs2menus plugin."
 	}
-	"Another menu is open, close it first."
-	{
-		"en"	"{red}Another menu is open, close it first."
-	}
 
 	// Rock the vote
 	"RTV is currently disabled."
@@ -159,10 +155,6 @@
 	"Map vote started!"
 	{
 		"en"	"Map vote started!"
-	}
-	"Map vote started! Type a number in chat to vote."
-	{
-		"en"	"Map vote started! Type a number in chat to vote."
 	}
 	"%s voted for %s"
 	{

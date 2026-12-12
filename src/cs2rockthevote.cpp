@@ -203,9 +203,8 @@ class CS2RTVAPI : public ICS2RTV
 		{
 			return "";
 		}
-		// Reset colors as in NominateManager's list.
 		static std::string label;
-		label = g_MapLister.GetDisplayLabel(maps[index], true, disabled ? "\x08" : "\x01");
+		label = g_MapLister.GetDisplayLabel(maps[index], false);
 		return label.c_str();
 	}
 
@@ -228,7 +227,7 @@ class CS2RTVAPI : public ICS2RTV
 
 		MapMenu menu;
 		menu.title = title;
-		menu.show = push ? CS2MenusClient::Show::Push : CS2MenusClient::Show::Display;
+		menu.show = push ? MenuShow::Push : MenuShow::Display;
 		menu.mark = [](int playerSlot, const MapEntry &e, bool &disabled)
 		{
 			disabled = g_MapVoteManager.IsCurrentMap(e);

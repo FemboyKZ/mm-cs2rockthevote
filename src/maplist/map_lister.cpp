@@ -1081,7 +1081,7 @@ int MapLister::TierCells() const
 	return static_cast<int>(std::max(std::min(most, MAX_COURSES), size_t(2)));
 }
 
-std::string MapLister::GetNameAndCells(const MapEntry &e, int columns, std::vector<std::string> &cells) const
+std::string MapLister::GetNameAndCells(const MapEntry &e, int columns, std::vector<MenuCell> &cells) const
 {
 	cells.clear();
 	bool classic = false;
@@ -1097,7 +1097,14 @@ std::string MapLister::GetNameAndCells(const MapEntry &e, int columns, std::vect
 	{
 		for (size_t i = 0; i < static_cast<size_t>(columns); i++)
 		{
-			cells.push_back(i < modeTiers.size() ? TierColorCode(modeTiers[i]) + std::to_string(modeTiers[i]) : std::string());
+			if (i < modeTiers.size() && modeTiers[i] >= 1 && modeTiers[i] <= 10)
+			{
+				cells.push_back({std::to_string(modeTiers[i]), static_cast<MenuTone>(static_cast<int>(MenuTone::Tier1) + modeTiers[i] - 1)});
+			}
+			else
+			{
+				cells.push_back({i < modeTiers.size() ? std::to_string(modeTiers[i]) : std::string(), MenuTone::Default});
+			}
 		}
 	};
 	if (classic)

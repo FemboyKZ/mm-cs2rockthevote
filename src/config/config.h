@@ -1,7 +1,6 @@
 #ifndef _INCLUDE_RTV_CONFIG_H_
 #define _INCLUDE_RTV_CONFIG_H_
 
-#include "interfaces/cs2menus/menu_style.h"
 #include "utils/config_blocks.h"
 
 #include <string>
@@ -29,7 +28,7 @@ struct MapVoteCfg
 	bool chatChoiceReminder = true;
 	int chatChoiceInterval = 15;
 	bool revoteEnabled = true;
-	bool voteNotice = false; // a notice instead of the panorama ballot, which takes the mouse
+	bool voteNotice = false; // a notice instead of the ballot, which takes the mouse
 	int mapChangeDelay = 5;
 	int workshopDownloadTimeout = 120; // seconds to wait for an absent workshop map
 };
@@ -97,8 +96,6 @@ struct RTVConfig
 	PermissionsCfg permissions;
 	DiscordCfg discord;
 	GeneralCfg general;
-
-	MenuStyleBlock menu;
 
 	mmu::config::LogBlock log;
 };

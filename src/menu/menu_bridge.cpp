@@ -42,17 +42,6 @@ bool RTVMenuBridge::Available() const
 	return m_menus.Available();
 }
 
-bool RTVMenuBridge::UsesChatInput(int slot)
-{
-	// "default" resolves per viewer, so ask what actually rendered.
-	return m_menus && m_menus->HasMenu(slot) && m_menus->GetActiveMenuType(slot) == MenuType::Chat;
-}
-
-bool RTVMenuBridge::UsesPanorama(int slot)
-{
-	return mmu::ValidSlot(slot) && m_menus && m_menus->GetSlotMenuType(slot, g_RTVConfig.menu.Type()) == MenuType::Panorama;
-}
-
 void RTVMenuBridge::ShowMenu(int slot, const RTVMenuDef &def)
 {
 	if (!mmu::ValidSlot(slot))
@@ -65,98 +54,72 @@ void RTVMenuBridge::ShowMenu(int slot, const RTVMenuDef &def)
 		return;
 	}
 
-	// Copy the per-item callbacks so the menu plugin can invoke them after this call returns.
-	// The select callback receives an absolute item index matching the order we AddItem them.
+	// The select callback gets the index into the items, the order they were added in.
 	std::vector<MenuItemCallback> callbacks;
 	callbacks.reserve(def.items.size());
-	for (const auto &item : def.items)
-	{
-		callbacks.push_back(item.callback);
-	}
-
-	MenuHandle h = m_menus->CreateMenu(g_RTVConfig.menu.Type(), def.title.c_str(),
-									   [callbacks](MenuHandle, int s, int item)
-									   {
-										   if (item >= 0 && item < static_cast<int>(callbacks.size()) && callbacks[item])
-										   {
-											   callbacks[item](s);
-										   }
-									   });
-	if (h == kInvalidMenuHandle)
-	{
-		return;
-	}
-
+	MenuSpec spec;
+	spec.title = def.title;
 	size_t section = 0;
+	std::string sectionName;
 	for (size_t i = 0; i < def.items.size(); i++)
 	{
 		const RTVMenuItem &item = def.items[i];
+		callbacks.push_back(item.callback);
 		if (section < def.sections.size() && def.sections[section].second == i)
 		{
-			m_menus->AddSection(h, def.sections[section++].first.c_str());
+			sectionName = def.sections[section++].first;
 		}
-		int index = m_menus->AddItem(h, item.text.c_str(), "", item.disabled);
-		if (!item.cells.empty())
-		{
-			m_menus->SetItemCells(h, index, CS2MenusClient::Labels(item.cells).data(), static_cast<int>(item.cells.size()));
-		}
-		if (!item.details.empty())
-		{
-			m_menus->SetItemDetails(h, index, CS2MenusClient::Labels(item.details).data(), static_cast<int>(item.details.size()));
-		}
+		MenuItem out;
+		out.text = item.text;
+		out.tone = item.tone;
+		out.disabled = item.disabled;
+		out.section = sectionName;
+		out.cells = item.cells;
+		out.details = item.details;
+		spec.items.push_back(std::move(out));
 	}
+	spec.onSelect = [callbacks](MenuHandle, int s, int item, const std::string &)
+	{
+		if (item >= 0 && item < static_cast<int>(callbacks.size()) && callbacks[item])
+		{
+			callbacks[item](s);
+		}
+	};
 	for (const RTVMenuChip &chip : def.chips)
 	{
-		const std::vector<const char *> options = CS2MenusClient::Labels(chip.options);
-		m_menus->AddMenuChip(h, chip.label.c_str(), options.data(), static_cast<int>(options.size()), chip.selected);
+		MenuChip out;
+		out.label = chip.label;
+		out.options = chip.options;
+		out.selected = chip.selected;
+		spec.chips.push_back(std::move(out));
 	}
 	if (def.onChip)
 	{
-		m_menus->SetMenuChipCallback(h, [onChip = def.onChip](MenuHandle, int s, int chip, int selected) { onChip(s, chip, selected); });
+		spec.onChip = [onChip = def.onChip](MenuHandle, int s, int chip, int selected) { onChip(s, chip, selected); };
 	}
-	if (!def.emptyText.empty())
-	{
-		m_menus->SetMenuEmpty(h, def.emptyText.c_str(), "", false);
-	}
-	if (def.table)
-	{
-		m_menus->SetMenuLayout(h, MenuLayout::Table);
-	}
+	spec.emptyTitle = def.emptyText;
 	for (const RTVMenuColumn &column : def.columns)
 	{
-		m_menus->AddMenuColumn(h, column.label.c_str(), column.cells, column.sort);
+		spec.columns.push_back({column.label, column.cells, column.sort});
 	}
 	if (def.onColumn)
 	{
-		m_menus->SetMenuColumnCallback(h, [onColumn = def.onColumn](MenuHandle, int s, int column) { onColumn(s, column); });
+		spec.onColumn = [onColumn = def.onColumn](MenuHandle, int s, int column) { onColumn(s, column); };
 	}
-	m_menus->SetExitButton(h, def.exitButton);
-	m_menus->SetCloseOnSelect(h, def.closeOnSelect);
-	if (def.mapList)
+	spec.closeButton = def.exitButton;
+	spec.keepOpen = !def.closeOnSelect;
+	spec.indexDelimiter = def.mapList ? '_' : 0;
+	spec.duration = def.duration;
+	spec.onEnd = [onExit = def.onExit](MenuHandle, int s, MenuEndReason reason)
 	{
-		m_menus.SetMapListStyle(h);
-	}
-
-	g_RTVConfig.menu.ApplyKeys(m_menus.Get(), h);
-
-	bool shown = m_menus.Present(
-		slot, h, def.duration,
-		[onExit = def.onExit](MenuHandle, int s, MenuEndReason reason)
+		if (reason == MenuEndReason::Exit && onExit)
 		{
-			if (reason == MenuEndReason::Exit && onExit)
-			{
-				onExit(s);
-			}
-		},
-		def.show);
-	if (!shown)
-	{
-		// Refused: another menu system holds the slot.
-		if (!def.quiet)
-		{
-			RTV_PrintToChatT(slot, "Another menu is open, close it first.");
+			onExit(s);
 		}
-	}
+	};
+
+	// A refusal tells nobody: another plugin's menus are on screen, or mm-cs2menus tells the player the server lacks the addon.
+	m_menus.Show(slot, std::move(spec), def.show);
 }
 
 void RTVMenuBridge::CloseMenu(int slot)
@@ -174,13 +137,13 @@ void RTVMenuBridge::CloseMenu(int slot)
 
 bool RTVMenuBridge::HasMenu(int slot)
 {
-	return m_menus && m_menus->HasMenu(slot);
+	return m_menus && m_menus->GetActiveMenu(slot) != kInvalidMenuHandle;
 }
 
 bool RTVMenuBridge::ShowNotice(int slot, const std::string &title, const std::string &text, const std::string &hint, float seconds,
 							   MenuItemCallback onMouse1)
 {
-	if (!UsesPanorama(slot))
+	if (!m_menus)
 	{
 		return false;
 	}

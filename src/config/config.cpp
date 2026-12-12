@@ -227,11 +227,6 @@ static void ConfigHandler(const std::string &section, const std::string &key, co
 		{
 			// consumed
 		}
-		// Old MenuType and MenuNav* keys.
-		else if (cfg->menu.ApplyKey(k, value))
-		{
-			// consumed
-		}
 		else
 		{
 			known = false;
@@ -247,10 +242,6 @@ static void ConfigHandler(const std::string &section, const std::string &key, co
 		{
 			known = false;
 		}
-	}
-	else if (sec == "menu")
-	{
-		known = cfg->menu.ApplyKey(k, value);
 	}
 	else if (sec == "permissions")
 	{
@@ -279,7 +270,7 @@ static void ConfigHandler(const std::string &section, const std::string &key, co
 	{
 		known = false;
 	}
-	if (!known)
+	if (!known && !mmu::config::WarnRemovedMenuKey(section, key))
 	{
 		mmu::config::WarnUnknownKey(section, key);
 	}

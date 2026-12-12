@@ -382,13 +382,12 @@ void MapVoteManager::StartVote(bool isRTV)
 	ArmVoteTimers();
 
 	SendVoteMenuToAll();
-	// Per viewer, only chat menus take typed numbers.
 	for (int i = 0; i < MAXPLAYERS; i++)
 	{
 		PlayerInfo *pi = g_RTVPlayerManager.Get(i);
 		if (pi && !pi->fakePlayer)
 		{
-			RTV_PrintToChatT(i, g_RTVMenus.UsesChatInput(i) ? "Map vote started! Type a number in chat to vote." : "Map vote started!");
+			RTV_PrintToChatT(i, "Map vote started!");
 		}
 	}
 }
@@ -691,7 +690,6 @@ void MapVoteManager::ShowVoteMenuToPlayer(int slot, bool quiet)
 	float curtime = globals ? globals->curtime : 0.0f;
 
 	RTVMenuDef def;
-	def.quiet = quiet;
 	def.title = RTV_Translate(slot, "Vote for next map");
 	def.duration = std::max(m_voteEndTime - curtime, 5.0f);
 	def.exitButton = true;
@@ -699,23 +697,19 @@ void MapVoteManager::ShowVoteMenuToPlayer(int slot, bool quiet)
 	def.onExit = [this](int s) { m_dismissed.insert(s); };
 	m_dismissed.erase(slot);
 
-	// A panorama viewer gets the tiers in columns, as in the map list.
-	def.table = g_RTVMenus.UsesPanorama(slot);
+	// The tiers in columns, as in the map list.
 	const int tierCells = g_MapLister.TierCells();
-	if (def.table)
+	bool classic = false;
+	bool vanilla = false;
+	MapLister::TierModes(classic, vanilla);
+	def.columns.push_back({RTV_Translate(slot, "Map"), 0, 0});
+	if (classic)
 	{
-		bool classic = false;
-		bool vanilla = false;
-		MapLister::TierModes(classic, vanilla);
-		def.columns.push_back({RTV_Translate(slot, "Map"), 0, 0});
-		if (classic)
-		{
-			def.columns.push_back({"CKZ", tierCells, 0});
-		}
-		if (vanilla)
-		{
-			def.columns.push_back({"VNL", tierCells, 0});
-		}
+		def.columns.push_back({"CKZ", tierCells, 0});
+	}
+	if (vanilla)
+	{
+		def.columns.push_back({"VNL", tierCells, 0});
 	}
 
 	for (int i = 0; i < static_cast<int>(m_options.size()); i++)
@@ -728,11 +722,13 @@ void MapVoteManager::ShowVoteMenuToPlayer(int slot, bool quiet)
 			alreadyVoted = true;
 		}
 
-		std::vector<std::string> cells;
-		const bool mapRow = def.table && opt.kind == VoteOptionKind::Map;
-		std::string optLabel = mapRow ? g_MapLister.GetNameAndCells(opt.entry, tierCells, cells) : OptionLabel(slot, opt);
-
-		std::string label = alreadyVoted ? "\x04" + optLabel + " \x01" + RTV_Translate(slot, "[your vote]") : optLabel;
+		std::vector<MenuCell> cells;
+		const bool mapRow = opt.kind == VoteOptionKind::Map;
+		std::string label = mapRow ? g_MapLister.GetNameAndCells(opt.entry, tierCells, cells) : OptionLabel(slot, opt);
+		if (alreadyVoted)
+		{
+			label += " " + RTV_Translate(slot, "[your vote]");
+		}
 
 		int capturedIndex = i;
 		def.AddItem(label,
@@ -799,6 +795,10 @@ void MapVoteManager::ShowVoteMenuToPlayer(int slot, bool quiet)
 							}
 						}
 					});
+		if (alreadyVoted)
+		{
+			def.items.back().tone = MenuTone::Ok;
+		}
 		if (mapRow)
 		{
 			def.items.back().cells = std::move(cells);

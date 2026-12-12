@@ -1,6 +1,8 @@
 #ifndef _INCLUDE_RTV_MAP_LISTER_H_
 #define _INCLUDE_RTV_MAP_LISTER_H_
 
+#include "interfaces/cs2menus/ics2menus.h"
+
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -102,9 +104,9 @@ public:
 	// GetDisplayLabel's two parts: returns the name, `tiers` gets "CKZ: x | VNL: x" or nothing.
 	std::string GetNameAndTiers(const MapEntry &e, bool colorize, std::string &tiers) const;
 
-	// For the panorama table, which draws the tiers apart from the name. `cells` gets them in their chat colors,
+	// For menus with columns, which draw the tiers apart from the name. `cells` gets them toned by tier,
 	// `columns` per mode shown and "" where a mode has no more. Nothing for a map without tiers.
-	std::string GetNameAndCells(const MapEntry &e, int columns, std::vector<std::string> &cells) const;
+	std::string GetNameAndCells(const MapEntry &e, int columns, std::vector<MenuCell> &cells) const;
 	// The cells a mode needs for the map with the most courses, 5 at most.
 	int TierCells() const;
 	// A line per course with its tier in each mode shown, for a map with more courses than cells.
@@ -185,7 +187,7 @@ private:
 
 extern MapLister g_MapLister;
 
-// Sorts map menus by mmu::MapNameLess, which RTVMenuDef::mapList's page labels match.
+// Sorts map menus by mmu::MapNameLess, which RTVMenuDef::mapList's jump letters match.
 void SortMapsByName(std::vector<const MapEntry *> &maps);
 
 #endif // _INCLUDE_RTV_MAP_LISTER_H_
