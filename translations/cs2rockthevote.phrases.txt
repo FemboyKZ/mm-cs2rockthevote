@@ -11,260 +11,321 @@
 	"You don't have permission to use this command."
 	{
 		"en"	"{red}You don't have permission to use this command."
+		"chi"	"{red}你没有权限使用此命令。"
 	}
 	"Unknown key %s=."
 	{
 		"en"	"{red}Unknown key {default}%s={red}."
+		"chi"	"{red}无法识别参数 {default}%s={red}。"
 	}
 	"A quote is left open."
 	{
 		"en"	"{red}A quote is left open."
+		"chi"	"{red}缺少结束引号。"
 	}
 	"Menus need the mm-cs2menus plugin."
 	{
 		"en"	"{red}Menus need the mm-cs2menus plugin."
+		"chi"	"{red}菜单功能需要安装 mm-cs2menus 插件。"
 	}
 
 	// Rock the vote
 	"RTV is currently disabled."
 	{
 		"en"	"{red}RTV is currently disabled."
+		"chi"	"{red}RTV 已禁用。"
 	}
 	"You must be whitelisted to use RTV."
 	{
 		"en"	"{red}You must be whitelisted to use RTV."
+		"chi"	"{red}只有白名单内的玩家才能使用 RTV。"
 	}
 	"A map change is already scheduled."
 	{
 		"en"	"{red}A map change is already scheduled."
+		"chi"	"{red}已安排换图。"
 	}
 	"A vote is already in progress."
 	{
 		"en"	"{red}A vote is already in progress."
+		"chi"	"{red}已有投票在进行中。"
 	}
 	"This command is for players only."
 	{
 		"en"	"{red}This command is for players only."
+		"chi"	"{red}只有玩家才能使用此命令。"
 	}
 	"Spectators can't rock the vote."
 	{
 		"en"	"{red}Spectators can't rock the vote."
+		"chi"	"{red}旁观者不能申请换图。"
 	}
 	"Spectators can't vote."
 	{
 		"en"	"{red}Spectators can't vote."
+		"chi"	"{red}旁观者不能投票。"
 	}
 	"RTV is not available yet. Wait %d more second(s)."
 	{
 		"en"	"{red}RTV is not available yet. Wait {default}%d{red} more second(s)."
+		"chi"	"{red}RTV 暂未开放，请再等 {default}%d{red} 秒。"
 	}
 	"RTV is on cooldown. Wait %d more second(s)."
 	{
 		"en"	"{red}RTV is on cooldown. Wait {default}%d{red} more second(s)."
+		"chi"	"{red}RTV 冷却中，请再等 {default}%d{red} 秒。"
 	}
 	"You already voted. (%d/%d needed)"
 	{
 		"en"	"{red}You already voted. ({default}%d{red}/{default}%d{red} needed)"
+		"chi"	"{red}你已申请换图。(已获 {default}%d{red} 票，共需 {default}%d{red} 票)"
 	}
 	"%s wants to rock the vote. (%d/%d needed - type %crtv to vote)"
 	{
 		"en"	"{green}%s{default} wants to rock the vote. ({green}%d{default}/{green}%d{default} needed - type {green}%crtv{default} to vote)"
+		"chi"	"{green}%s{default} 申请换图({green}%d{default}/{green}%d{default} 票)。输入 {green}%crtv{default} 支持换图。"
 	}
 	"Type %crtv to vote for a map change. (%d more vote(s) needed)"
 	{
 		"en"	"Type {green}%crtv{default} to vote for a map change. ({green}%d{default} more vote(s) needed)"
+		"chi"	"输入 {green}%crtv{default} 支持换图，还差 {green}%d{default} 票。"
 	}
 	"RTV threshold reached! Starting vote..."
 	{
 		"en"	"RTV threshold reached! Starting vote..."
+		"chi"	"换图申请已达到所需票数！正在发起地图投票……"
 	}
 
 	// Nominations
 	"Nominations are currently disabled."
 	{
 		"en"	"{red}Nominations are currently disabled."
+		"chi"	"{red}地图预订功能已禁用。"
 	}
 	"You don't have permission to nominate workshop maps by ID."
 	{
 		"en"	"{red}You don't have permission to nominate workshop maps by ID."
+		"chi"	"{red}你没有权限通过 ID 预订创意工坊地图。"
 	}
 	"You cannot nominate the current map."
 	{
 		"en"	"{red}You cannot nominate the current map."
+		"chi"	"{red}不能预订当前地图。"
 	}
 	"You already nominated %s."
 	{
 		"en"	"{red}You already nominated {default}%s{red}."
+		"chi"	"{red}你已经预订过 {default}%s{red}。"
 	}
 	"%s nominated %s for the next map."
 	{
 		"en"	"{green}%s{default} nominated {green}%s{default} for the next map."
+		"chi"	"{green}%s{default} 预订了 {green}%s{default} 作为下一张地图。"
 	}
 
 	// Nominations: map lookup
 	"No maps in the map list."
 	{
 		"en"	"{red}No maps in the map list."
+		"chi"	"{red}地图列表为空。"
 	}
 	"Map %s not found in map list."
 	{
 		"en"	"{red}Map {default}%s{red} not found in map list."
+		"chi"	"{red}地图列表中没有 {default}%s{red}。"
 	}
 	"Looking up map %s via API..."
 	{
 		"en"	"Looking up map {green}%s{default} via API..."
+		"chi"	"正在通过 API 查询地图 {green}%s{default}……"
 	}
 	"Map %s not found."
 	{
 		"en"	"{red}Map {default}%s{red} not found."
+		"chi"	"{red}找不到地图 {default}%s{red}。"
 	}
 	"Several maps match %s, type the full name."
 	{
 		"en"	"{red}Several maps match {default}%s{red}, type the full name."
+		"chi"	"{red}有多张地图与 {default}%s{red} 匹配，请输入完整的地图名。"
 	}
 	"Looking up workshop map %s..."
 	{
 		"en"	"Looking up workshop map {green}%s{default}..."
+		"chi"	"正在查询创意工坊地图 {green}%s{default}……"
 	}
 	"Workshop map %s not found."
 	{
 		"en"	"{red}Workshop map {default}%s{red} not found."
+		"chi"	"{red}找不到创意工坊地图 {default}%s{red}。"
 	}
 
 	// Map vote
 	"Map voting is currently disabled."
 	{
 		"en"	"{red}Map voting is currently disabled."
+		"chi"	"{red}地图投票功能已禁用。"
 	}
 	"Map voting needs the mm-cs2menus plugin."
 	{
 		"en"	"{red}Map voting needs the mm-cs2menus plugin."
+		"chi"	"{red}地图投票需要安装 mm-cs2menus 插件。"
 	}
 	"The map vote was blocked by another plugin."
 	{
 		"en"	"{red}The map vote was blocked by another plugin."
+		"chi"	"{red}其他插件阻止了本次地图投票。"
 	}
 	"The map pool has not loaded yet, try again shortly."
 	{
 		"en"	"{red}The map pool has not loaded yet, try again shortly."
+		"chi"	"{red}地图池尚未加载完成，请稍后再试。"
 	}
 	"Map is ending soon - starting the next-map vote..."
 	{
 		"en"	"Map is ending soon - starting the next-map vote..."
+		"chi"	"当前地图即将结束，正在发起投票选择下一张地图……"
 	}
 	"Map vote started!"
 	{
 		"en"	"Map vote started!"
+		"chi"	"地图投票开始了！"
 	}
 	"%s voted for %s"
 	{
 		"en"	"{green}%s{default} voted for {green}%s"
+		"chi"	"{green}%s{default} 投给了 {green}%s"
 	}
 	"%s removed their vote for %s"
 	{
 		"en"	"{green}%s{default} removed their vote for {green}%s"
+		"chi"	"{green}%s{default} 已撤票，原先投给了 {green}%s"
 	}
 	"Map vote ends in %d second(s). Vote now!"
 	{
 		"en"	"Map vote ends in {green}%d{default} second(s). Vote now!"
+		"chi"	"地图投票还剩 {green}%d{default} 秒，请尽快投票！"
 	}
 	"You haven't voted yet. Type %crevote or %crtv to vote."
 	{
 		"en"	"You haven't voted yet. Type {green}%crevote{default} or {green}%crtv{default} to vote."
+		"chi"	"你还没投票，输入 {green}%crevote{default} 或 {green}%crtv{default} 即可投票。"
 	}
 	"All players voted! Vote ending in 5 second(s)."
 	{
 		"en"	"All players voted! Vote ending in {green}5{default} second(s)."
+		"chi"	"所有玩家都已投票！投票将在 {green}5{default} 秒后结束。"
 	}
 	"There is no vote in progress."
 	{
 		"en"	"{red}There is no vote in progress."
+		"chi"	"{red}当前没有正在进行的投票。"
 	}
 	"Revoting is not enabled."
 	{
 		"en"	"{red}Revoting is not enabled."
+		"chi"	"{red}未开启改票功能。"
 	}
 
 	// Map vote: results
 	"%s won the vote! Map changing in %d second(s)."
 	{
 		"en"	"{green}%s{default} won the vote! Map changing in {green}%d{default} second(s)."
+		"chi"	"{green}%s{default} 在投票中胜出！将在 {green}%d{default} 秒后换图。"
 	}
 	"The map will NOT be changed."
 	{
 		"en"	"The map will NOT be changed."
+		"chi"	"本次不换图。"
 	}
 	"Tie! The map will NOT be changed."
 	{
 		"en"	"Tie! The map will NOT be changed."
+		"chi"	"票数相同！本次不换图。"
 	}
 	"Tie! Picking one of the tied options at random."
 	{
 		"en"	"Tie! Picking one of the tied options at random."
+		"chi"	"票数相同！将从并列选项中随机选出一个。"
 	}
 	"Tie! Starting runoff vote with the tied maps."
 	{
 		"en"	"Tie! Starting runoff vote with the tied maps."
+		"chi"	"票数相同！将对并列的地图进行决选投票。"
 	}
 	"No map reached %d%% - starting runoff vote."
 	{
 		"en"	"No map reached {green}%d%%{default} - starting runoff vote."
+		"chi"	"没有地图的得票率达到 {green}%d%%{default}，即将进行决选投票。"
 	}
 	"Runoff vote started!"
 	{
 		"en"	"Runoff vote started!"
+		"chi"	"决选投票开始了！"
 	}
 	"Nobody voted. Map will not change."
 	{
 		"en"	"Nobody voted. Map will not change."
+		"chi"	"无人投票，本次不换图。"
 	}
 	"Nobody voted. Picking a map at random."
 	{
 		"en"	"Nobody voted. Picking a map at random."
+		"chi"	"无人投票，将随机选择一张地图。"
 	}
 	"The map has ended. Changing to %s."
 	{
 		"en"	"The map has ended. Changing to {green}%s{default}."
+		"chi"	"当前地图已结束，正在切换到 {green}%s{default}。"
 	}
 	"Vote ended with no options."
 	{
 		"en"	"{red}Vote ended with no options."
+		"chi"	"{red}投票已结束，没有可选项。"
 	}
 
 	// Map vote: cancelled by an admin
 	"Map list reloaded by admin - active vote cancelled."
 	{
 		"en"	"{red}Map list reloaded by admin - active vote cancelled."
+		"chi"	"{red}管理员已重新加载地图列表，本次投票已取消。"
 	}
 	"The map is being changed - active vote cancelled."
 	{
 		"en"	"{red}The map is being changed - active vote cancelled."
+		"chi"	"{red}正在换图，本次投票已取消。"
 	}
 
 	// Map extension
 	"Map extended by %d minute(s). About %d minute(s) left."
 	{
 		"en"	"Map extended by {green}%d{default} minute(s). About {green}%d{default} minute(s) left."
+		"chi"	"当前地图已延长 {green}%d{default} 分钟，约剩 {green}%d{default} 分钟。"
 	}
 	"Map extended by %d minute(s) - the server's %d minute time cap is now reached, so this is the last extension."
 	{
 		"en"	"Map extended by {green}%d{default} minute(s) - the server's {green}%d{default} minute time cap is now reached, so this is the last extension."
+		"chi"	"当前地图已延长 {green}%d{default} 分钟，已达到服务器设定的 {green}%d{default} 分钟上限，无法再次延长。"
 	}
 	"The map cannot be extended."
 	{
 		"en"	"{red}The map cannot be extended."
+		"chi"	"{red}无法延长当前地图的时间。"
 	}
 	"The map has reached its extension limit."
 	{
 		"en"	"{red}The map has reached its extension limit."
+		"chi"	"{red}当前地图已达到延长上限。"
 	}
 	"The map cannot be extended - the server's %d minute time cap is already reached."
 	{
 		"en"	"{red}The map cannot be extended - the server's {default}%d{red} minute time cap is already reached."
+		"chi"	"{red}已达到服务器设定的 {default}%d{red} 分钟上限，无法再延长地图时间。"
 	}
 	"Map extending is disabled."
 	{
 		"en"	"{red}Map extending is disabled."
+		"chi"	"{red}已禁用延长地图时间的功能。"
 	}
 	"%s is not a number of minutes."
 	{
@@ -273,133 +334,163 @@
 	"This map has no time limit to extend."
 	{
 		"en"	"{red}This map has no time limit to extend."
+		"chi"	"{red}当前地图没有时间限制，无需延长。"
 	}
 
 	// Workshop downloads
 	"Downloading %s, the map will change once it finishes."
 	{
 		"en"	"Downloading {green}%s{default}, the map will change once it finishes."
+		"chi"	"正在下载 {green}%s{default}，下载完成后将自动换图。"
 	}
 	"Downloading %s... %d%%"
 	{
 		"en"	"Downloading {green}%s{default}... {green}%d%%"
+		"chi"	"正在下载 {green}%s{default}…… {green}%d%%"
 	}
 	"%s could not be downloaded in time. Staying on the current map."
 	{
 		"en"	"%s{red} could not be downloaded in time. Staying on the current map."
+		"chi"	"%s{red} 下载超时，将继续使用当前地图。"
 	}
 	"The server lost its connection to Steam, %s will download once it is back."
 	{
 		"en"	"The server lost its connection to Steam, {green}%s{default} will download once it is back."
+		"chi"	"服务器与 Steam 的连接已断开，恢复连接后将下载 {green}%s{default}。"
 	}
 	"%s could not be downloaded, the server has no connection to Steam. Staying on the current map."
 	{
 		"en"	"%s{red} could not be downloaded, the server has no connection to Steam. Staying on the current map."
+		"chi"	"%s{red} 下载失败，服务器未连接到 Steam。将继续使用当前地图。"
 	}
 	"%s could not be downloaded. Staying on the current map."
 	{
 		"en"	"%s{red} could not be downloaded. Staying on the current map."
+		"chi"	"%s{red} 下载失败，将继续使用当前地图。"
 	}
 	"%s could not be loaded. Staying on the current map."
 	{
 		"en"	"%s{red} could not be loaded. Staying on the current map."
+		"chi"	"%s{red} 加载失败，将继续使用当前地图。"
 	}
 
 	// Admin: map list, map pool and config reloads
 	"Map list reloaded. (%d maps)"
 	{
 		"en"	"Map list reloaded. ({green}%d{default} maps)"
+		"chi"	"地图列表已重新加载，共 {green}%d{default} 张地图。"
 	}
 	"Failed to reload map list."
 	{
 		"en"	"{red}Failed to reload map list."
+		"chi"	"{red}重新加载地图列表失败。"
 	}
 	"Refreshing the map pool from the CS2KZ API..."
 	{
 		"en"	"Refreshing the map pool from the CS2KZ API..."
+		"chi"	"正在通过 CS2KZ API 刷新地图池……"
 	}
 	"Map pool refreshed. (%d maps)"
 	{
 		"en"	"Map pool refreshed. ({green}%d{default} maps)"
+		"chi"	"地图池已刷新，共 {green}%d{default} 张地图。"
 	}
 	"Failed to refresh the map pool."
 	{
 		"en"	"{red}Failed to refresh the map pool."
+		"chi"	"{red}刷新地图池失败。"
 	}
 	"RTV config reloaded."
 	{
 		"en"	"RTV config reloaded."
+		"chi"	"RTV 配置已重新加载。"
 	}
 	"Failed to reload RTV config."
 	{
 		"en"	"{red}Failed to reload RTV config."
+		"chi"	"{red}重新加载 RTV 配置失败。"
 	}
 
 	// Console map list
 	"Available maps (%d):"
 	{
 		"en"	"Available maps (%d):"
+		"chi"	"可用地图(共 %d 张)"
 	}
 	"No maps loaded."
 	{
 		"en"	"No maps loaded."
+		"chi"	"尚未加载任何地图。"
 	}
 
 	// Menus: titles
 	"Nominate a map"
 	{
 		"en"	"Nominate a map"
+		"chi"	"预订地图"
 	}
 	"Matching maps"
 	{
 		"en"	"Matching maps"
+		"chi"	"匹配的地图"
 	}
 	"Vote for next map"
 	{
 		"en"	"Vote for next map"
+		"chi"	"投票选择下一张地图"
 	}
 
 	// Menus: map list rows and columns
 	"Map"
 	{
 		"en"	"Map"
+		"chi"	"地图"
 	}
 	"No maps match the filter."
 	{
 		"en"	"No maps match the filter."
+		"chi"	"没有符合筛选条件的地图。"
 	}
 	"[nominated]"
 	{
 		"en"	"[nominated]"
+		"chi"	"[已预订]"
 	}
 	"[current]"
 	{
 		"en"	"[current]"
+		"chi"	"[当前地图]"
 	}
 
 	// Menus: vote options and the vote notice
 	"Don't Change Map"
 	{
 		"en"	"Don't Change Map"
+		"chi"	"不更换地图"
 	}
 	"Extend Map (+%d min)"
 	{
 		"en"	"Extend Map (+%d min)"
+		"chi"	"延长地图时间(+%d 分钟)"
 	}
 	"[your vote]"
 	{
 		"en"	"[your vote]"
+		"chi"	"[你的选择]"
 	}
 	"Your vote: %s"
 	{
 		"en"	"Your vote: %s"
+		"chi"	"你投给了 %s"
 	}
 	"Type %cvote in chat, or hold TAB and click."
 	{
 		"en"	"Type %cvote in chat, or hold TAB and click."
+		"chi"	"在聊天框输入 %cvote，或按住 TAB 点击 左键。"
 	}
 	"Type %crevote in chat to change it."
 	{
 		"en"	"Type %crevote in chat to change it."
+		"chi"	"在聊天框输入 %crevote 即可改票。"
 	}
 }
