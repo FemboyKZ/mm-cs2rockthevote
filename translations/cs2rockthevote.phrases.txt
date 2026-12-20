@@ -236,9 +236,9 @@
 	{
 		"en"	"{red}Map list reloaded by admin - active vote cancelled."
 	}
-	"An admin is changing the map - active vote cancelled."
+	"The map is being changed - active vote cancelled."
 	{
-		"en"	"{red}An admin is changing the map - active vote cancelled."
+		"en"	"{red}The map is being changed - active vote cancelled."
 	}
 
 	// Map extension
@@ -265,6 +265,10 @@
 	"Map extending is disabled."
 	{
 		"en"	"{red}Map extending is disabled."
+	}
+	"%s is not a number of minutes."
+	{
+		"en"	"{default}%s{red} is not a number of minutes."
 	}
 	"This map has no time limit to extend."
 	{

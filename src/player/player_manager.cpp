@@ -55,3 +55,19 @@ int RTVPlayerManager::GetEligiblePlayerCount() const
 	}
 	return count;
 }
+
+RTVPlayerManager::Caller RTVPlayerManager::CallerOf(int slot) const
+{
+	const PlayerInfo *pi = Get(slot);
+	return {slot, pi ? pi->steamid64 : 0, m_mapSerial};
+}
+
+bool RTVPlayerManager::StillPresent(const Caller &caller) const
+{
+	if (caller.mapSerial != m_mapSerial)
+	{
+		return false;
+	}
+	const PlayerInfo *pi = Get(caller.slot);
+	return pi && pi->steamid64 == caller.steamid64;
+}

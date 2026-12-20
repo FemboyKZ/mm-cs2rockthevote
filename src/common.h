@@ -30,4 +30,11 @@ extern mmu::AdminAccess g_RTVAdmin;
 // CGlobalVars accessor, only valid during an active game
 #include "game/print.h"
 
+// 0 with no game running.
+inline float RTV_CurTime()
+{
+	CGlobalVars *globals = mmu::GetGameGlobals();
+	return globals ? globals->curtime : 0.0f;
+}
+
 #endif // _INCLUDE_RTV_COMMON_H_

@@ -9,6 +9,9 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
+#include <string>
+#include <vector>
 
 RTVTimeLimit g_RTVTimeLimit;
 
@@ -393,6 +396,9 @@ ExtendResult RTVTimeLimit::Extend(int minutes)
 
 void RTVTimeLimit::LogCompetingEndConditions() const
 {
+	std::vector<std::string> warnings;
+	char line[256];
+
 	ConVarRefAbstract ignoreWin("mp_ignore_round_win_conditions");
 	bool winConditionsLive = !ignoreWin.IsValidRef() || ignoreWin.GetInt() == 0;
 
@@ -405,8 +411,10 @@ void RTVTimeLimit::LogCompetingEndConditions() const
 			ConVarRefAbstract ref(name);
 			if (ref.IsValidRef() && ref.GetInt() > 0)
 			{
-				MMU_LOG_WARN("%s is %d - the map can end on rounds before its time limit, so extending will not always keep it running.\n", name,
-							 ref.GetInt());
+				snprintf(line, sizeof(line),
+						 "%s is %d - the map can end on rounds before its time limit, so extending will not always keep it running.\n", name,
+						 ref.GetInt());
+				warnings.push_back(line);
 			}
 		}
 	}
@@ -414,7 +422,18 @@ void RTVTimeLimit::LogCompetingEndConditions() const
 	ConVarRefAbstract builtinVote("mp_endmatch_votenextmap");
 	if (!g_RTVConfig.endOfMapVote.enabled && builtinVote.IsValidRef() && builtinVote.GetInt() != 0)
 	{
-		MMU_LOG_WARN("mp_endmatch_votenextmap is enabled - the game's own next-map vote will compete with RTV's. Set it to 0.\n");
+		warnings.push_back("mp_endmatch_votenextmap is enabled - the game's own next-map vote will compete with RTV's. Set it to 0.\n");
+	}
+
+	// Runs every map start: log only changes.
+	static std::vector<std::string> s_lastWarnings;
+	if (warnings != s_lastWarnings)
+	{
+		for (const std::string &warning : warnings)
+		{
+			MMU_LOG_WARN("%s", warning.c_str());
+		}
+		s_lastWarnings = std::move(warnings);
 	}
 }
 

@@ -1,26 +1,23 @@
-#include "cs2rockthevote.h"
-#include "common.h"
+#include "src/cs2rockthevote.h"
+#include "src/common.h"
+#include <climits>
 #include <cstdio>
 #include <cstdlib>
-#include <map>
-#include <new>
-#include <utility>
 
-#include "config/config.h"
-#include "lang/translations.h"
-#include "maplist/map_lister.h"
-#include "menu/map_menu.h"
-#include "menu/menu_bridge.h"
-#include "nominate/nominate.h"
-#include "player/player_manager.h"
+#include "src/api/rtv_api.h"
+#include "src/config/config.h"
+#include "src/lang/translations.h"
+#include "src/maplist/map_lister.h"
+#include "src/menu/menu_bridge.h"
+#include "src/nominate/nominate.h"
+#include "src/player/player_manager.h"
 #include "src/forwards/forwards.h"
-#include "interfaces/cs2rockthevote/ics2rtv.h"
-#include "rtv/rtv_manager.h"
-#include "timelimit/timelimit.h"
-#include "timers/timer_system.h"
+#include "src/rtv/rtv_manager.h"
+#include "src/timelimit/timelimit.h"
+#include "src/timers/timer_system.h"
 #include "utils/http_client.h"
-#include "utils/print_utils.h"
-#include "vote/map_vote.h"
+#include "src/utils/print_utils.h"
+#include "src/vote/map_vote.h"
 
 #include "sdk/entity/cgamerules.h"
 #include "sdk/entity/ccsplayercontroller.h"
@@ -29,7 +26,7 @@
 #include "utils/command_args.h"
 #include "game/cvarquery.h"
 #include "utils/log.h"
-#include "whitelist/whitelist_bridge.h"
+#include "src/whitelist/whitelist_bridge.h"
 
 #include <engine2/igameeventsystem.h>
 #include <engine2/inetworkserverservice.h>
@@ -68,53 +65,6 @@ static bool RTV_ReloadConfig()
 	return true;
 }
 
-// slot -1 is the server console.
-static void RTV_ReloadMaps(int slot)
-{
-	if (g_MapLister.UsesApiPool())
-	{
-		RTV_PrintToChatT(slot, "Refreshing the map pool from the CS2KZ API...");
-
-		// A running ballot holds copies of its maps, so the pool can change under it.
-		uint64_t callerId = g_NominateManager.CallerId(slot);
-		uint32_t callerSerial = g_NominateManager.MapSerial();
-		g_MapLister.RefreshAsync(
-			[slot, callerId, callerSerial](int count)
-			{
-				// The server console has no slot to go stale.
-				if (slot >= 0 && !g_NominateManager.CallerStillPresent(slot, callerId, callerSerial))
-				{
-					return;
-				}
-				if (count < 0)
-				{
-					RTV_PrintToChatT(slot, "Failed to refresh the map pool.");
-				}
-				else
-				{
-					RTV_PrintToChatT(slot, "Map pool refreshed. (%d maps)", count);
-				}
-			});
-		return;
-	}
-
-	if (g_MapVoteManager.IsVoteActive() || g_MapVoteManager.IsChangeScheduled())
-	{
-		g_MapVoteManager.CancelVote();
-		RTV_ChatToAllT("Map list reloaded by admin - active vote cancelled.");
-	}
-
-	int count = g_MapLister.Reload();
-	if (count < 0)
-	{
-		RTV_PrintToChatT(slot, "Failed to reload map list.");
-	}
-	else
-	{
-		RTV_PrintToChatT(slot, "Map list reloaded. (%d maps)", count);
-	}
-}
-
 // Plugin globals
 CS2RTVPlugin g_ThisPlugin;
 
@@ -122,165 +72,6 @@ CS2RTVPlugin g_ThisPlugin;
 CS2RTVForwards g_CS2RTVForwards;
 
 PLUGIN_EXPOSE(CS2RTVPlugin, g_ThisPlugin);
-
-// Public status/maplist interface, queried via CS2RTV_INTERFACE.
-class CS2RTVAPI : public ICS2RTV
-{
-	bool IsVoteActive() override
-	{
-		return g_MapVoteManager.IsVoteActive();
-	}
-
-	bool IsRTVVote() override
-	{
-		return g_MapVoteManager.IsRTVVote();
-	}
-
-	bool IsMapChangeScheduled() override
-	{
-		return g_MapVoteManager.IsChangeScheduled();
-	}
-
-	int GetRTVVoteCount() override
-	{
-		return g_RTVManager.GetVoteCount();
-	}
-
-	int GetRTVVotesNeeded() override
-	{
-		return g_RTVManager.GetVotesNeeded();
-	}
-
-	bool HasPlayerRockedVote(int slot) override
-	{
-		return g_RTVManager.HasVoted(slot);
-	}
-
-	int GetMapCount() override
-	{
-		return static_cast<int>(g_MapLister.GetMaps().size());
-	}
-
-	const char *GetMapName(int index) override
-	{
-		const auto &maps = g_MapLister.GetMaps();
-		if (index < 0 || index >= static_cast<int>(maps.size()))
-		{
-			return "";
-		}
-		return maps[index].mapName.c_str();
-	}
-
-	const char *GetMapDisplayName(int index) override
-	{
-		const auto &maps = g_MapLister.GetMaps();
-		if (index < 0 || index >= static_cast<int>(maps.size()))
-		{
-			return "";
-		}
-		return maps[index].displayName.c_str();
-	}
-
-	const char *GetMapWorkshopId(int index) override
-	{
-		const auto &maps = g_MapLister.GetMaps();
-		if (index < 0 || index >= static_cast<int>(maps.size()))
-		{
-			return "";
-		}
-		return maps[index].workshopId.c_str();
-	}
-
-	const char *GetCurrentMap() override
-	{
-		return g_MapVoteManager.GetCurrentMap();
-	}
-
-	const char *GetMapMenuLabel(int index, bool disabled) override
-	{
-		const auto &maps = g_MapLister.GetMaps();
-		if (index < 0 || index >= static_cast<int>(maps.size()))
-		{
-			return "";
-		}
-		static std::string label;
-		label = g_MapLister.GetDisplayLabel(maps[index], false);
-		return label.c_str();
-	}
-
-	void CancelVote() override
-	{
-		if (g_MapVoteManager.IsVoteActive() || g_MapVoteManager.IsChangeScheduled())
-		{
-			g_MapVoteManager.CancelVote();
-			RTV_ChatToAllT("An admin is changing the map - active vote cancelled.");
-		}
-	}
-
-	bool ShowMapMenu(PluginId owner, int slot, const char *title, bool push, RTVMapPickFn onPick) override
-	{
-		if (!mmu::ValidSlot(slot) || !onPick || !g_RTVMenus.Available() || g_MapLister.GetMaps().empty())
-		{
-			return false;
-		}
-		m_mapPicks[{slot, owner}] = std::move(onPick);
-
-		MapMenu menu;
-		menu.title = title;
-		menu.show = push ? MenuShow::Push : MenuShow::Display;
-		menu.mark = [](int playerSlot, const MapEntry &e, bool &disabled)
-		{
-			disabled = g_MapVoteManager.IsCurrentMap(e);
-			return disabled ? " " + RTV_Translate(playerSlot, "[current]") : std::string();
-		};
-		// Looked up per pick, so CloseMapMenus takes effect. By owner too, so another plugin's menu on the slot keeps its own.
-		menu.onPick = [this, owner](int playerSlot, const MapEntry &e)
-		{
-			auto it = m_mapPicks.find({playerSlot, owner});
-			if (it != m_mapPicks.end() && it->second)
-			{
-				RTVMapPickFn pick = it->second;
-				pick(playerSlot, (e.workshopId.empty() ? e.mapName : e.workshopId).c_str());
-			}
-		};
-		RTV_ShowMapMenu(slot, menu);
-		return true;
-	}
-
-	void CloseMapMenus(PluginId owner) override
-	{
-		std::erase_if(m_mapPicks, [owner](const auto &pick) { return pick.first.second == owner; });
-	}
-
-	void ReloadMaps() override
-	{
-		RTV_ReloadMaps(-1);
-	}
-
-	int GetWorkshopDownloadTimeout() override
-	{
-		return g_RTVConfig.mapvote.workshopDownloadTimeout;
-	}
-
-public:
-	// Leaks: destroying an unloaded owner's callback runs unmapped code, so each is replaced undestroyed before the erase.
-	void DropMapMenus(PluginId owner)
-	{
-		for (auto &pick : m_mapPicks)
-		{
-			if (pick.first.second == owner)
-			{
-				new (&pick.second) RTVMapPickFn();
-			}
-		}
-		CloseMapMenus(owner);
-	}
-
-private:
-	std::map<std::pair<int, PluginId>, RTVMapPickFn> m_mapPicks;
-};
-
-static CS2RTVAPI g_CS2RTVAPI;
 
 void *CS2RTVPlugin::OnMetamodQuery(const char *iface, int *ret)
 {
@@ -290,7 +81,7 @@ void *CS2RTVPlugin::OnMetamodQuery(const char *iface, int *ret)
 		{
 			*ret = META_IFACE_OK;
 		}
-		return static_cast<ICS2RTV *>(&g_CS2RTVAPI);
+		return RTV_API();
 	}
 	if (!strcmp(iface, CS2RTV_FORWARDS_INTERFACE))
 	{
@@ -319,11 +110,9 @@ CS2RTVPlugin::CS2RTVPlugin()
 
 static void RTV_RegisterMapsCommand();
 static void RTV_UnregisterMapsCommand();
-static bool s_loadedLate = false;
 
 bool CS2RTVPlugin::Load(PluginId id, ISmmAPI *ismm, char *error, size_t maxlen, bool late)
 {
-	s_loadedLate = late;
 	PLUGIN_SAVEVARS();
 
 	mmu::log::Init("CS2RTV", "cs2rockthevote");
@@ -406,6 +195,7 @@ bool CS2RTVPlugin::Unload(char *error, size_t maxlen)
 	g_CS2RTVForwards.Shutdown();
 
 	g_RTVTimeLimit.RestoreRoundTimeCap();
+	g_RTVManager.RestoreBuiltinVote();
 
 	mmu::log::Shutdown();
 
@@ -438,11 +228,8 @@ void CS2RTVPlugin::AllPluginsLoaded()
 	g_RTVMenus.Init();
 	g_RTVTimeLimit.ApplyRoundTimeCap();
 
-	// On a late load mm-cs2admin still holds mm_maps here.
-	if (!s_loadedLate)
-	{
-		RTV_RegisterMapsCommand();
-	}
+	// GameFrame doesn't run while hibernating.
+	RTV_RegisterMapsCommand();
 }
 
 void CS2RTVPlugin::OnPluginLoad(PluginId /*id*/)
@@ -450,6 +237,8 @@ void CS2RTVPlugin::OnPluginLoad(PluginId /*id*/)
 	RTV_RefreshAdmin();
 	RTV_WhitelistBridge_Refresh();
 	g_RTVMenus.Refresh();
+	// On a late load mm-cs2admin frees mm_maps only now.
+	RTV_RegisterMapsCommand();
 }
 
 void CS2RTVPlugin::OnPluginUnload(PluginId id)
@@ -458,7 +247,12 @@ void CS2RTVPlugin::OnPluginUnload(PluginId id)
 	RTV_WhitelistBridge_Refresh();
 	g_RTVMenus.Refresh();
 	g_CS2RTVForwards.DropOwnedBy(id);
-	g_CS2RTVAPI.DropMapMenus(id);
+	RTV_API_DropMapMenus(id);
+	// Not on our own unload: mm_maps would point into unloaded code.
+	if (id != g_PLID)
+	{
+		RTV_RegisterMapsCommand();
+	}
 }
 
 // IMetamodListener: map load/unload
@@ -476,6 +270,7 @@ void CS2RTVPlugin::OnLevelInit(char const *pMapName, char const * /*pMapEntities
 
 	// Also ends the change-failure timer: the change took.
 	g_Timers.KillAll();
+	g_RTVPlayerManager.OnMapStart();
 	g_RTVManager.OnMapStart();
 	g_MapVoteManager.OnMapStart(pMapName);
 	g_NominateManager.OnMapStart();
@@ -484,7 +279,7 @@ void CS2RTVPlugin::OnLevelInit(char const *pMapName, char const * /*pMapEntities
 void CS2RTVPlugin::OnLevelShutdown()
 {
 	g_Timers.KillAll();
-	g_MapVoteManager.Reset();
+	g_MapVoteManager.OnMapEnd();
 
 	// Both are freed on level end, so drop them before GameFrame can read them.
 	g_pEntitySystem = nullptr;
@@ -579,10 +374,13 @@ static bool RTV_MainArg(int slot, const std::string &line, const char *key, std:
 		case mmu::ArgError::UnknownKey:
 			RTV_PrintToChatT(slot, "Unknown key %s=.", what.c_str());
 			return false;
-		default:
-			RTV_PrintToChatT(slot, "A quote is left open.");
-			return false;
+		case mmu::ArgError::OpenQuote:
+		// Can't happen: these commands all have a main key.
+		case mmu::ArgError::StrayText:
+			break;
 	}
+	RTV_PrintToChatT(slot, "A quote is left open.");
+	return false;
 }
 
 // False after telling the player.
@@ -647,10 +445,27 @@ static void RTV_CmdExtend(int slot, const std::string &argLine)
 	}
 
 	// 0 or left out: the configured step.
-	int minutes = atoi(arg.c_str());
-	if (minutes <= 0)
+	int minutes = 0;
+	if (!arg.empty())
+	{
+		char *end = nullptr;
+		const long parsed = std::strtol(arg.c_str(), &end, 10);
+		if (*end || parsed < 0 || parsed > INT_MAX)
+		{
+			RTV_PrintToChatT(slot, "%s is not a number of minutes.", arg.c_str());
+			return;
+		}
+		minutes = static_cast<int>(parsed);
+	}
+	if (minutes == 0)
 	{
 		minutes = cfg.minutes;
+	}
+	// A configured step <= 0 switches extending off, as for the vote.
+	if (minutes <= 0)
+	{
+		RTV_PrintToChatT(slot, "Map extending is disabled.");
+		return;
 	}
 
 	if (g_MapVoteManager.IsChangeScheduled())
@@ -825,7 +640,7 @@ static void RTV_MapsConsoleCommand(const CCommandContext &context, const CComman
 
 static void RTV_RegisterMapsCommand()
 {
-	if (!s_mapsCommand)
+	if (!s_mapsCommand && !g_pICvar->FindConCommand("mm_maps").IsValidRef())
 	{
 		s_mapsCommand =
 			new ConCommand("mm_maps", RTV_MapsConsoleCommand, "List available maps to your console", FCVAR_RELEASE | FCVAR_CLIENT_CAN_EXECUTE);
@@ -881,7 +696,7 @@ CON_COMMAND_F(mm_rtv_status, "Print the plugin's state for debugging", FCVAR_REL
 		if (e.isWorkshop)
 		{
 			workshop++;
-			installed += mmu::workshop::IsReady(std::strtoull(e.workshopId.c_str(), nullptr, 10)) ? 1 : 0;
+			installed += mmu::workshop::IsReady(e.FileId()) ? 1 : 0;
 		}
 	}
 	const char *source = g_MapLister.UsesFileExtras() ? "CS2KZ API + maplist.txt" : g_MapLister.UsesApiPool() ? "CS2KZ API" : "maplist.txt";

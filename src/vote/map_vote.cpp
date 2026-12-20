@@ -17,7 +17,6 @@
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
-#include <cstdlib>
 #include <limits>
 #include <random>
 #include <utility>
@@ -25,8 +24,6 @@
 MapVoteManager g_MapVoteManager;
 
 static std::default_random_engine g_rng(std::random_device {}());
-
-static std::string s_changingToWorkshopId;
 
 static constexpr float kMinVoteSeconds = 15.0f;
 
@@ -66,17 +63,17 @@ static bool CommandSafe(const std::string &s)
 		   && std::all_of(s.begin(), s.end(), [](unsigned char c) { return std::isalnum(c) || c == '_' || c == '-' || c == '.' || c == '/'; });
 }
 
-// False when the map cannot be named in a command.
-static bool DoMapChange(const MapEntry &entry)
+// False when the map cannot be named in a command. `workshopId` gets the id, "" for a stock map.
+static bool DoMapChange(const MapEntry &entry, std::string &workshopId)
 {
-	s_changingToWorkshopId.clear();
+	workshopId.clear();
 	if (entry.isWorkshop && !entry.workshopId.empty())
 	{
 		if (!CommandSafe(entry.workshopId))
 		{
 			return false;
 		}
-		s_changingToWorkshopId = entry.workshopId;
+		workshopId = entry.workshopId;
 		mmu::ChangeToWorkshopMap(entry.workshopId);
 		return true;
 	}
@@ -110,7 +107,7 @@ static std::string SetNextLevel(const MapEntry &entry)
 	{
 		return "";
 	}
-	std::string name = entry.isWorkshop ? mmu::workshop::LoadedMapName(std::strtoull(entry.workshopId.c_str(), nullptr, 10)) : entry.mapName;
+	std::string name = entry.isWorkshop ? mmu::workshop::LoadedMapName(entry.FileId()) : entry.mapName;
 	if (!name.empty())
 	{
 		NextLevelRef().Set(name.c_str());
@@ -148,7 +145,7 @@ void MapVoteManager::OnMapStart(const char *currentMap)
 			m_recentMaps.erase(m_recentMaps.begin(), m_recentMaps.end() - keep);
 		}
 	}
-	m_currentWorkshopId = std::exchange(s_changingToWorkshopId, std::string());
+	m_currentWorkshopId = std::exchange(m_changingToWorkshopId, std::string());
 	m_workshopIdRead = false;
 	ClearNextLevelIfNamed(m_currentMap.c_str());
 }
@@ -159,16 +156,27 @@ bool MapVoteManager::IsCurrentMap(const MapEntry &entry) const
 	{
 		return true;
 	}
-	if (entry.workshopId.empty())
-	{
-		return false;
-	}
+	return !entry.workshopId.empty() && entry.workshopId == CurrentWorkshopId();
+}
+
+const std::string &MapVoteManager::CurrentWorkshopId() const
+{
 	if (!m_workshopIdRead)
 	{
 		m_workshopIdRead = true;
 		ReadMountedWorkshopId(m_currentMap.c_str(), m_currentWorkshopId);
 	}
-	return entry.workshopId == m_currentWorkshopId;
+	return m_currentWorkshopId;
+}
+
+void MapVoteManager::OnMapEnd()
+{
+	// A change made by someone else never told us the id.
+	if (!m_currentMap.empty())
+	{
+		CurrentWorkshopId();
+	}
+	Reset();
 }
 
 void MapVoteManager::Reset()
@@ -184,19 +192,24 @@ void MapVoteManager::Reset()
 	m_voteEndTime = 0.0f;
 	m_changeAttempts = 0;
 
-	g_Timers.KillTimer(m_countdownTimerId);
-	m_countdownTimerId = -1;
+	StopBallot();
 	g_Timers.KillTimer(m_changeTimerId);
-	m_changeTimerId = -1;
-	g_Timers.KillTimer(m_reminderTimerId);
-	m_reminderTimerId = -1;
-	g_Timers.KillTimer(m_verifyTimerId);
-	m_verifyTimerId = -1;
+	m_changeTimerId = INVALID_TIMER;
 	g_Timers.KillTimer(m_failureTimerId);
-	m_failureTimerId = -1;
+	m_failureTimerId = INVALID_TIMER;
 	g_Timers.KillTimer(m_downloadTimerId);
-	m_downloadTimerId = -1;
+	m_downloadTimerId = INVALID_TIMER;
 	m_pendingDownload.Clear();
+}
+
+void MapVoteManager::StopBallot()
+{
+	g_Timers.KillTimer(m_countdownTimerId);
+	m_countdownTimerId = INVALID_TIMER;
+	g_Timers.KillTimer(m_reminderTimerId);
+	m_reminderTimerId = INVALID_TIMER;
+	g_Timers.KillTimer(m_verifyTimerId);
+	m_verifyTimerId = INVALID_TIMER;
 
 	for (int i = 0; i < MAXPLAYERS; i++)
 	{
@@ -216,7 +229,8 @@ void MapVoteManager::OnUnload()
 
 void MapVoteManager::OnServerEmpty()
 {
-	if (m_voteActive)
+	// No polling while hibernating, so the download's wall-clock timeout would run out.
+	if (m_voteActive || m_pendingDownload.Active())
 	{
 		CancelVote();
 		return;
@@ -252,7 +266,6 @@ void MapVoteManager::OnMatchEnded()
 	if (m_voteActive)
 	{
 		// Keeping or extending the map can no longer win, CountVotes drops their ballots.
-		m_isRTV = false;
 		FinishVote();
 		return;
 	}
@@ -279,8 +292,7 @@ void MapVoteManager::OnMatchEnded()
 
 void MapVoteManager::PrintStatus() const
 {
-	CGlobalVars *globals = mmu::GetGameGlobals();
-	float curtime = globals ? globals->curtime : 0.0f;
+	float curtime = RTV_CurTime();
 	MMU_LOG_INFO("Map: %s, workshop id '%s' (mount read %d), match ended %d.\n", m_currentMap.c_str(), m_currentWorkshopId.c_str(), m_workshopIdRead,
 				 m_matchEnded);
 	MMU_LOG_INFO("Vote: active %d, rtv %d, runoff %d, %.0f s left, %d ballot(s), %d dismissed.\n", m_voteActive, m_isRTV, m_runoffActive,
@@ -315,7 +327,7 @@ const MapEntry *MapVoteManager::PickMatchEndMap() const
 	auto maps = PickRandomMaps(std::numeric_limits<int>::max(), {m_currentMap});
 	for (const MapEntry *e : maps)
 	{
-		if (!e->isWorkshop || mmu::workshop::IsReady(std::strtoull(e->workshopId.c_str(), nullptr, 10)))
+		if (!e->isWorkshop || mmu::workshop::IsReady(e->FileId()))
 		{
 			return e;
 		}
@@ -323,7 +335,7 @@ const MapEntry *MapVoteManager::PickMatchEndMap() const
 	return maps.empty() ? nullptr : maps[0];
 }
 
-void MapVoteManager::StartVote(bool isRTV)
+void MapVoteManager::StartVote(bool isRTV, bool announceRefusal)
 {
 	if (m_voteActive || m_changeScheduled)
 	{
@@ -332,9 +344,12 @@ void MapVoteManager::StartVote(bool isRTV)
 
 	// A refused petition would otherwise stay over the threshold and ask again every second.
 	// The end-of-map vote retries on its own and leaves the petition alone.
-	auto refuse = [isRTV](const char *phrase)
+	auto refuse = [isRTV, announceRefusal](const char *phrase)
 	{
-		RTV_ChatToAllT(phrase);
+		if (announceRefusal)
+		{
+			RTV_ChatToAllT(phrase);
+		}
 		if (isRTV)
 		{
 			g_RTVManager.OnVoteEndedNoVotes();
@@ -382,20 +397,12 @@ void MapVoteManager::StartVote(bool isRTV)
 	ArmVoteTimers();
 
 	SendVoteMenuToAll();
-	for (int i = 0; i < MAXPLAYERS; i++)
-	{
-		PlayerInfo *pi = g_RTVPlayerManager.Get(i);
-		if (pi && !pi->fakePlayer)
-		{
-			RTV_PrintToChatT(i, "Map vote started!");
-		}
-	}
+	RTV_ChatToAllT("Map vote started!");
 }
 
 void MapVoteManager::ArmVoteTimers()
 {
 	const MapVoteCfg &cfg = g_RTVConfig.mapvote;
-	CGlobalVars *globals = mmu::GetGameGlobals();
 	float duration = static_cast<float>(cfg.voteDuration);
 	// End before the map does.
 	float timeLeft = 0.0f;
@@ -403,7 +410,7 @@ void MapVoteManager::ArmVoteTimers()
 	{
 		duration = std::min(duration, std::max(timeLeft - static_cast<float>(cfg.mapChangeDelay), kMinVoteSeconds));
 	}
-	m_voteEndTime = (globals ? globals->curtime : 0.0f) + duration;
+	m_voteEndTime = RTV_CurTime() + duration;
 
 	if (cfg.countdownInterval > 0)
 	{
@@ -416,9 +423,7 @@ void MapVoteManager::ArmVoteTimers()
 				{
 					return;
 				}
-				CGlobalVars *g = mmu::GetGameGlobals();
-				float now = g ? g->curtime : 0.0f;
-				int secsLeft = static_cast<int>(m_voteEndTime - now);
+				int secsLeft = static_cast<int>(m_voteEndTime - RTV_CurTime());
 				if (secsLeft > 0)
 				{
 					SendCountdownReminder(secsLeft);
@@ -451,7 +456,7 @@ void MapVoteManager::BuildOptions(const std::vector<std::string> &nominations, b
 			break;
 		}
 		const MapEntry *e = g_MapLister.FindExact(nom);
-		if (!e || m_failedMaps.count(e->mapName))
+		if (!e || m_failedMaps.count(e->mapName) || g_MapLister.IsDead(*e))
 		{
 			continue;
 		}
@@ -523,10 +528,10 @@ std::vector<const MapEntry *> MapVoteManager::PickRandomMaps(int count, const st
 	for (const auto &e : allMaps)
 	{
 		// An off-list lookup is a nominator's pick, never a random one.
-		bool excluded = e.dynamic || IsCurrentMap(e) || m_failedMaps.count(e.mapName) > 0;
+		bool excluded = e.dynamic || IsCurrentMap(e) || m_failedMaps.count(e.mapName) > 0 || g_MapLister.IsDead(e);
 		for (const auto &ex : exclude)
 		{
-			if (e.mapName == ex || e.displayName == ex)
+			if (e.mapName == ex)
 			{
 				excluded = true;
 				break;
@@ -655,8 +660,7 @@ bool MapVoteManager::ShowVoteNotice(int slot)
 		return false;
 	}
 
-	CGlobalVars *globals = mmu::GetGameGlobals();
-	float curtime = globals ? globals->curtime : 0.0f;
+	const float curtime = RTV_CurTime();
 
 	std::string text;
 	auto hintT = [slot](const char *key)
@@ -686,8 +690,7 @@ void MapVoteManager::ShowVoteMenuToPlayer(int slot, bool quiet)
 		return;
 	}
 
-	CGlobalVars *globals = mmu::GetGameGlobals();
-	float curtime = globals ? globals->curtime : 0.0f;
+	const float curtime = RTV_CurTime();
 
 	RTVMenuDef def;
 	def.title = RTV_Translate(slot, "Vote for next map");
@@ -712,15 +715,12 @@ void MapVoteManager::ShowVoteMenuToPlayer(int slot, bool quiet)
 		def.columns.push_back({"VNL", tierCells, 0});
 	}
 
+	auto voted = m_playerVotes.find(slot);
+	const int votedIndex = voted != m_playerVotes.end() ? voted->second : -1;
 	for (int i = 0; i < static_cast<int>(m_options.size()); i++)
 	{
 		const VoteOption &opt = m_options[i];
-		bool alreadyVoted = false;
-		auto it = m_playerVotes.find(slot);
-		if (it != m_playerVotes.end() && it->second == i)
-		{
-			alreadyVoted = true;
-		}
+		const bool alreadyVoted = i == votedIndex;
 
 		std::vector<MenuCell> cells;
 		const bool mapRow = opt.kind == VoteOptionKind::Map;
@@ -773,8 +773,7 @@ void MapVoteManager::ShowVoteMenuToPlayer(int slot, bool quiet)
 						CountVotes(cast);
 						if (cast >= eligible)
 						{
-							CGlobalVars *g = mmu::GetGameGlobals();
-							float now = g ? g->curtime : 0.0f;
+							const float now = RTV_CurTime();
 							float timeLeft = m_voteEndTime - now;
 
 							if (timeLeft > 5.0f)
@@ -889,19 +888,7 @@ void MapVoteManager::FinishVote()
 	}
 
 	m_voteActive = false;
-
-	g_Timers.KillTimer(m_countdownTimerId);
-	m_countdownTimerId = -1;
-	g_Timers.KillTimer(m_reminderTimerId);
-	m_reminderTimerId = -1;
-	g_Timers.KillTimer(m_verifyTimerId);
-	m_verifyTimerId = -1;
-
-	for (int i = 0; i < MAXPLAYERS; i++)
-	{
-		g_RTVMenus.CloseMenu(i);
-		g_RTVMenus.HideNotice(i);
-	}
+	StopBallot();
 
 	if (m_options.empty())
 	{
@@ -913,12 +900,13 @@ void MapVoteManager::FinishVote()
 	int total = 0;
 	std::vector<int> votes = CountVotes(total);
 	int maxVotes = *std::max_element(votes.begin(), votes.end());
+	// An end-of-map vote, or any after the match ended, must leave a next map.
+	const bool mustChange = !m_isRTV || m_matchEnded;
 
 	if (maxVotes == 0)
 	{
-		// An end-of-map vote must leave a next map.
 		std::vector<int> maps;
-		for (int i = 0; !m_isRTV && i < static_cast<int>(m_options.size()); i++)
+		for (int i = 0; mustChange && i < static_cast<int>(m_options.size()); i++)
 		{
 			if (m_options[i].kind == VoteOptionKind::Map)
 			{
@@ -987,7 +975,7 @@ void MapVoteManager::FinishVote()
 			StartRunoff(topIndices);
 			return;
 		}
-		if (m_isRTV)
+		if (!mustChange)
 		{
 			RTV_ChatToAllT("Tie! The map will NOT be changed.");
 			g_RTVManager.OnVoteEndedNoVotes();
@@ -1043,8 +1031,12 @@ void MapVoteManager::ApplyExtendWin(int minutes)
 		return;
 	}
 
-	// The cap moved between building the option and the vote ending,
-	// so the map still needs somewhere to go.
+	// The cap moved between building the option and the vote ending.
+	// An RTV vote keeps the map, an end-of-map vote still needs somewhere to go.
+	if (m_isRTV)
+	{
+		return;
+	}
 	RTV_ChatToAllT("Map is ending soon - starting the next-map vote...");
 	StartVote(false);
 }
@@ -1082,7 +1074,7 @@ void MapVoteManager::ScheduleChange(const VoteOption &winner, int delaySecs)
 	m_downloadReady = false;
 	m_changeTimerId = g_Timers.CreateTimer(static_cast<float>(delaySecs), [this, captured]() { BeginMapChange(captured); });
 
-	uint64_t fileId = captured.isWorkshop ? std::strtoull(captured.workshopId.c_str(), nullptr, 10) : 0;
+	uint64_t fileId = captured.FileId();
 	if (fileId != 0 && !mmu::workshop::IsReady(fileId))
 	{
 		WaitForWorkshopMap(captured);
@@ -1096,7 +1088,7 @@ static const char *MapLabel(const MapEntry &entry)
 
 void MapVoteManager::BeginMapChange(const MapEntry &entry)
 {
-	m_changeTimerId = -1;
+	m_changeTimerId = INVALID_TIMER;
 
 	// The download changes map once it lands.
 	if (m_pendingDownload.Active())
@@ -1104,7 +1096,7 @@ void MapVoteManager::BeginMapChange(const MapEntry &entry)
 		return;
 	}
 
-	uint64_t fileId = entry.isWorkshop ? std::strtoull(entry.workshopId.c_str(), nullptr, 10) : 0;
+	uint64_t fileId = entry.FileId();
 
 	if (fileId == 0 || m_downloadReady || mmu::workshop::IsReady(fileId))
 	{
@@ -1117,7 +1109,7 @@ void MapVoteManager::BeginMapChange(const MapEntry &entry)
 
 void MapVoteManager::ChangeMap(const MapEntry &entry)
 {
-	if (!DoMapChange(entry))
+	if (!DoMapChange(entry, m_changingToWorkshopId))
 	{
 		MMU_LOG_WARN("Not changing to '%s' (%s): the name cannot go into a console command.\n", entry.mapName.c_str(), entry.workshopId.c_str());
 		RTV_ChatToAllT("%s could not be loaded. Staying on the current map.", MapLabel(entry));
@@ -1127,13 +1119,13 @@ void MapVoteManager::ChangeMap(const MapEntry &entry)
 	ArmChangeFailureTimer(entry, 30.0f);
 }
 
-bool MapVoteManager::WaitForWorkshopMap(const MapEntry &entry)
+void MapVoteManager::WaitForWorkshopMap(const MapEntry &entry)
 {
-	uint64_t fileId = std::strtoull(entry.workshopId.c_str(), nullptr, 10);
+	uint64_t fileId = entry.FileId();
 
 	// The wait is deliberate, so the failure timer must not call it a failed change.
 	g_Timers.KillTimer(m_failureTimerId);
-	m_failureTimerId = -1;
+	m_failureTimerId = INVALID_TIMER;
 
 	if (g_RTVConfig.mapvote.workshopDownloadTimeout <= 0)
 	{
@@ -1141,7 +1133,7 @@ bool MapVoteManager::WaitForWorkshopMap(const MapEntry &entry)
 					 entry.workshopId.c_str());
 		RTV_ChatToAllT("%s could not be downloaded. Staying on the current map.", MapLabel(entry));
 		GiveBackChange(entry);
-		return false;
+		return;
 	}
 
 	// The download itself starts from the poll below, once Steam has confirmed the id is a CS2 map.
@@ -1150,7 +1142,7 @@ bool MapVoteManager::WaitForWorkshopMap(const MapEntry &entry)
 		MMU_LOG_WARN("Workshop map '%s' (%s) is not installed and no download could be started.\n", entry.mapName.c_str(), entry.workshopId.c_str());
 		RTV_ChatToAllT("%s could not be downloaded. Staying on the current map.", MapLabel(entry));
 		GiveBackChange(entry);
-		return false;
+		return;
 	}
 
 	MapEntry captured = entry;
@@ -1171,7 +1163,7 @@ bool MapVoteManager::WaitForWorkshopMap(const MapEntry &entry)
 				case mmu::workshop::PendingDownload::Status::StartFailed:
 				case mmu::workshop::PendingDownload::Status::DownloadFailed:
 					g_Timers.KillTimer(m_downloadTimerId);
-					m_downloadTimerId = -1;
+					m_downloadTimerId = INVALID_TIMER;
 					MMU_LOG_WARN("Workshop map '%s' (%llu) is not a CS2 map Steam knows, or its download could not start or failed.\n",
 								 captured.mapName.c_str(), static_cast<unsigned long long>(fileId));
 					RTV_ChatToAllT("%s could not be downloaded. Staying on the current map.", MapLabel(captured));
@@ -1179,9 +1171,9 @@ bool MapVoteManager::WaitForWorkshopMap(const MapEntry &entry)
 					break;
 				case mmu::workshop::PendingDownload::Status::Settled:
 					g_Timers.KillTimer(m_downloadTimerId);
-					m_downloadTimerId = -1;
+					m_downloadTimerId = INVALID_TIMER;
 					// The delay timer changes map.
-					if (m_changeTimerId != -1)
+					if (m_changeTimerId != INVALID_TIMER)
 					{
 						m_downloadReady = true;
 						break;
@@ -1190,7 +1182,7 @@ bool MapVoteManager::WaitForWorkshopMap(const MapEntry &entry)
 					break;
 				case mmu::workshop::PendingDownload::Status::TimedOut:
 					g_Timers.KillTimer(m_downloadTimerId);
-					m_downloadTimerId = -1;
+					m_downloadTimerId = INVALID_TIMER;
 					MMU_LOG_WARN("Workshop map '%s' (%llu) did not download in time, staying on the current map.\n", captured.mapName.c_str(),
 								 static_cast<unsigned long long>(fileId));
 					RTV_ChatToAllT("%s could not be downloaded in time. Staying on the current map.", MapLabel(captured));
@@ -1203,7 +1195,7 @@ bool MapVoteManager::WaitForWorkshopMap(const MapEntry &entry)
 					break;
 				case mmu::workshop::PendingDownload::Status::SteamUnavailable:
 					g_Timers.KillTimer(m_downloadTimerId);
-					m_downloadTimerId = -1;
+					m_downloadTimerId = INVALID_TIMER;
 					MMU_LOG_WARN("Workshop map '%s' (%llu) could not be downloaded, the server could not reach Steam.\n", captured.mapName.c_str(),
 								 static_cast<unsigned long long>(fileId));
 					RTV_ChatToAllT("%s could not be downloaded, the server has no connection to Steam. Staying on the current map.",
@@ -1223,28 +1215,26 @@ bool MapVoteManager::WaitForWorkshopMap(const MapEntry &entry)
 			}
 		},
 		1.0f);
-	return true;
 }
 
 // Nominations stay, as after an admin cancel: the failed map is kept off the ballot by m_failedMaps.
 void MapVoteManager::GiveBackChange(const MapEntry &failed)
 {
 	g_Timers.KillTimer(m_changeTimerId);
-	m_changeTimerId = -1;
+	m_changeTimerId = INVALID_TIMER;
 	g_Timers.KillTimer(m_downloadTimerId);
-	m_downloadTimerId = -1;
+	m_downloadTimerId = INVALID_TIMER;
 	m_pendingDownload.Clear();
 	g_Timers.KillTimer(m_failureTimerId);
-	m_failureTimerId = -1;
+	m_failureTimerId = INVALID_TIMER;
 
 	ClearNextLevelIfNamed(m_scheduledMap.c_str());
 	m_scheduledMap.clear();
 	// Else the next map change, whoever makes it, would be taken for this workshop map.
-	s_changingToWorkshopId.clear();
+	m_changingToWorkshopId.clear();
 
 	m_failedMaps.insert(failed.mapName);
 	m_changeScheduled = false;
-	m_voteActive = false;
 	// Also re-arms the end-of-map vote.
 	g_RTVManager.OnVoteCancelled();
 }
@@ -1257,14 +1247,14 @@ void MapVoteManager::ArmChangeFailureTimer(const MapEntry &entry, float timeout)
 		timeout,
 		[this, entry]()
 		{
-			m_failureTimerId = -1;
+			m_failureTimerId = INVALID_TIMER;
 			if (!m_changeScheduled)
 			{
 				return;
 			}
 
 			// The engine is still fetching the map itself, which is not a failed change.
-			if (entry.isWorkshop && mmu::workshop::IsRequestPending(std::strtoull(entry.workshopId.c_str(), nullptr, 10)))
+			if (entry.isWorkshop && mmu::workshop::IsRequestPending(entry.FileId()))
 			{
 				ArmChangeFailureTimer(entry, 30.0f);
 				return;

@@ -2,12 +2,16 @@
 #define _INCLUDE_RTV_MAP_LISTER_H_
 
 #include "interfaces/cs2menus/ics2menus.h"
+#include "src/timers/timer_system.h"
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
+#include <cstdlib>
 #include <functional>
 #include <string>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 #include <vector>
 
@@ -23,6 +27,12 @@ struct MapEntry
 	// has a tier for that mode. Empty = unknown.
 	std::vector<int> classicTiers;
 	std::vector<int> vanillaTiers;
+
+	// 0 for a stock map.
+	uint64_t FileId() const
+	{
+		return isWorkshop ? std::strtoull(workshopId.c_str(), nullptr, 10) : 0;
+	}
 };
 
 // CS2KZ per-course nub_tiers for a map, cached by clean map name.
@@ -60,7 +70,7 @@ public:
 		return ApiPending() && m_extras == 0;
 	}
 
-	// onDone(count) runs on the game thread, -1 on failure or when a fetch is already running.
+	// onDone(count) runs on the game thread, -1 on failure. A call during a fetch waits for it.
 	void RefreshAsync(std::function<void(int)> onDone = nullptr);
 
 	// Load maps from file. Returns number of maps loaded, or -1 on error.
@@ -86,23 +96,15 @@ public:
 	// Find exact match by workshop ID.
 	const MapEntry *FindByWorkshopId(const std::string &workshopId) const;
 
-	// Find all maps whose display/map name contains the query string.
-	std::vector<const MapEntry *> FindMatching(const std::string &query) const;
-
 	// Resolve a user input string to a single map (exact first, then partial).
 	// Returns nullptr if no match or multiple matches (caller should show menu).
 	// outMatches is populated with all partial matches when nullptr is returned.
 	const MapEntry *Resolve(const std::string &input, std::vector<const MapEntry *> *outMatches) const;
 
-	// Player-facing label for a map: displayName (or mapName) plus the CS2KZ tier
-	// annotation ("CKZ: x VNL: x") when DisplayKzTiers is enabled.
+	// Player-facing label for a map:
+	// displayName (or mapName) plus the CS2KZ tiers (" [CKZ: x | VNL: x]") when DisplayKzTiers is enabled.
 	// When colorize is true the tier values are wrapped in chat color codes.
-	// resetColor is the color restored after each colored tier value, so trailing
-	// text keeps the surrounding row color (e.g. "\x08" grey for disabled rows).
-	std::string GetDisplayLabel(const MapEntry &e, bool colorize = true, const char *resetColor = "\x01") const;
-
-	// GetDisplayLabel's two parts: returns the name, `tiers` gets "CKZ: x | VNL: x" or nothing.
-	std::string GetNameAndTiers(const MapEntry &e, bool colorize, std::string &tiers) const;
+	std::string GetDisplayLabel(const MapEntry &e, bool colorize = true) const;
 
 	// For menus with columns, which draw the tiers apart from the name. `cells` gets them toned by tier,
 	// `columns` per mode shown and "" where a mode has no more. Nothing for a map without tiers.
@@ -126,11 +128,16 @@ public:
 
 	// Fetch all approved maps from CS2KZ API and write maplist.txt.
 	// Called automatically when LoadFromFile() returns missing file.
-	void GenerateMaplistAsync(const std::string &outputPath) const;
+	void GenerateMaplistAsync(const std::string &outputPath);
 
 	// Validate all workshop maps via Steam API, at most once per refresh interval unless Reload asks again.
-	// Dead maps are reported to server console and optionally Discord webhook.
+	// Dead maps are reported to server console and optionally Discord webhook, and kept off the ballot.
 	void ValidateMapsAsync();
+
+	bool IsDead(const MapEntry &e) const
+	{
+		return e.isWorkshop && m_deadIds.count(e.workshopId) > 0;
+	}
 
 	// Fetch classic+vanilla tiers for all approved maps from the CS2KZ API into
 	// the tier cache, then apply them to currently loaded maps. Async.
@@ -143,11 +150,14 @@ private:
 	// Game thread only.
 	static constexpr int kRefreshIntervalSeconds = 1200;
 	static constexpr float kRetrySeconds = 30.0f;
-	int m_retryTimerId = -1;
+	int m_retryTimerId = INVALID_TIMER;
 	bool m_apiPool = false;
 	bool m_fileExtras = false;
 	bool m_poolLoaded = false;
 	bool m_refreshInFlight = false;
+	// Callbacks of the running fetch.
+	std::vector<std::function<void(int)>> m_refreshWaiters;
+	bool m_generateInFlight = false;
 	std::chrono::steady_clock::time_point m_lastRefresh;
 
 	std::vector<MapEntry> m_apiMaps; // empty while ApiPending
@@ -164,6 +174,14 @@ private:
 
 	bool m_validated = false;
 	std::chrono::steady_clock::time_point m_lastValidation;
+	// Workshop ids, game thread only.
+	std::unordered_set<std::string> m_deadIds;
+
+	// Find all maps whose display/map name contains the query string.
+	std::vector<const MapEntry *> FindMatching(const std::string &query) const;
+
+	// GetDisplayLabel's two parts: returns the name, `tiers` gets "CKZ: x | VNL: x" or nothing.
+	std::string GetNameAndTiers(const MapEntry &e, bool colorize, std::string &tiers) const;
 
 	// True while a tier fetch is in progress. Prevents overlapping API sweeps
 	// when maps change faster than a fetch completes. Set/cleared from both the

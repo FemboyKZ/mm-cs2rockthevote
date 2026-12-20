@@ -2,6 +2,7 @@
 #define _INCLUDE_RTV_RTV_MANAGER_H_
 
 #include "src/common.h"
+#include "src/timers/timer_system.h"
 
 #include <unordered_set>
 
@@ -39,6 +40,9 @@ public:
 
 	void PrintStatus() const;
 
+	// Undoes our mp_endmatch_votenextmap 0.
+	void RestoreBuiltinVote();
+
 	// Eligible voters only.
 	int GetVoteCount() const;
 
@@ -56,6 +60,9 @@ private:
 	float m_cooldownExpireTime = 0.0f;
 	float m_mapStartTime = 0.0f;
 	bool m_endOfMapVoteTriggered = false;
+	// Retries go unannounced.
+	bool m_endOfMapVoteRefused = false;
+	bool m_builtinVoteOff = false;
 	float m_nextEomCheckTime = 0.0f;
 	float m_nextRecheckTime = 0.0f;
 
@@ -65,7 +72,7 @@ private:
 	void StartRtvVote();
 	void StartReminderTimer();
 	void StopReminderTimer();
-	int m_reminderTimerId = -1;
+	int m_reminderTimerId = INVALID_TIMER;
 };
 
 extern RTVManager g_RTVManager;

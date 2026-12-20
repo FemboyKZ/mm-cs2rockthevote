@@ -185,34 +185,39 @@ bool MapLister::NeedsRefresh() const
 
 void MapLister::RefreshAsync(std::function<void(int)> onDone)
 {
+	if (onDone)
+	{
+		m_refreshWaiters.push_back(std::move(onDone));
+	}
 	if (m_refreshInFlight)
 	{
-		if (onDone)
-		{
-			onDone(-1);
-		}
 		return;
 	}
 	m_refreshInFlight = true;
 
 	FetchAllApprovedMapsAsync(
-		[this, onDone](std::vector<MapEntry> maps)
+		[this](std::vector<MapEntry> maps)
 		{
 			auto fresh = std::make_shared<std::vector<MapEntry>>(std::move(maps));
 
 			// Touches m_maps, so merge on the game thread.
 			mmu::http::QueueMainThread(
-				[this, onDone, fresh]()
+				[this, fresh]()
 				{
 					m_refreshInFlight = false;
+					// Taken first: a waiter may start another refresh.
+					auto finish = [waiters = std::exchange(m_refreshWaiters, {})](int count)
+					{
+						for (const auto &waiter : waiters)
+						{
+							waiter(count);
+						}
+					};
 
 					// Landed after a switch to maplist.txt mode.
 					if (!m_apiPool)
 					{
-						if (onDone)
-						{
-							onDone(-1);
-						}
+						finish(-1);
 						return;
 					}
 
@@ -237,10 +242,7 @@ void MapLister::RefreshAsync(std::function<void(int)> onDone)
 																	  }
 																  });
 						}
-						if (onDone)
-						{
-							onDone(-1);
-						}
+						finish(-1);
 						return;
 					}
 
@@ -260,10 +262,7 @@ void MapLister::RefreshAsync(std::function<void(int)> onDone)
 						ValidateMapsAsync();
 					}
 
-					if (onDone)
-					{
-						onDone(static_cast<int>(m_maps.size()));
-					}
+					finish(static_cast<int>(m_maps.size()));
 				});
 		});
 }
@@ -562,6 +561,8 @@ static void ParseTierListForMode(const nlohmann::json &map, const char *mode, st
 	}
 }
 
+static const char kSteamFileDetailsUrl[] = "https://api.steampowered.com/ISteamRemoteStorage/GetPublishedFileDetails/v1/";
+
 // Null when the reply has none.
 static const nlohmann::json *PublishedFileDetails(const nlohmann::json &doc)
 {
@@ -629,8 +630,6 @@ void MapLister::LookupByWorkshopIdAsync(const std::string &workshopId, std::func
 					   }
 
 					   // 2) Fallback: Steam GetPublishedFileDetails
-					   std::string steamUrl = "https://api.steampowered.com/ISteamRemoteStorage/"
-											  "GetPublishedFileDetails/v1/";
 					   // Steam's v1 endpoint uses POST with form-encoded data. The key goes in the body, since URLs end up in logs.
 					   std::string postBody = "itemcount=1&publishedfileids[0]=" + workshopId;
 					   if (!steamKey.empty())
@@ -638,7 +637,7 @@ void MapLister::LookupByWorkshopIdAsync(const std::string &workshopId, std::func
 						   postBody += "&key=" + steamKey;
 					   }
 					   mmu::http::PostForm(
-						   steamUrl, postBody,
+						   kSteamFileDetailsUrl, postBody,
 						   [workshopId, callback](bool ok2, std::string body2)
 						   {
 							   if (ok2 && !body2.empty())
@@ -831,47 +830,64 @@ void MapLister::FetchAllApprovedMapsAsync(std::function<void(std::vector<MapEntr
 	fetcher->Fetch(fetcher);
 }
 
-void MapLister::GenerateMaplistAsync(const std::string &outputPath) const
+void MapLister::GenerateMaplistAsync(const std::string &outputPath)
 {
+	// Every map start retries until the sweep lands.
+	if (m_generateInFlight)
+	{
+		return;
+	}
+	m_generateInFlight = true;
+
 	std::string out = outputPath;
 	FetchAllApprovedMapsAsync(
-		[out](std::vector<MapEntry> maps)
+		[this, out](std::vector<MapEntry> maps)
 		{
+			bool written = false;
 			if (maps.empty())
 			{
 				MMU_LOG_INFO("No maps returned from CS2KZ API.\n");
-				return;
 			}
-
-			FILE *fp = fopen(out.c_str(), "w");
-			if (!fp)
+			else if (FILE *fp = fopen(out.c_str(), "w"))
+			{
+				for (const auto &e : maps)
+				{
+					if (e.isWorkshop && !e.workshopId.empty())
+					{
+						fprintf(fp, "%s:%s\n", e.displayName.c_str(), e.workshopId.c_str());
+					}
+					else
+					{
+						fprintf(fp, "%s\n", e.mapName.c_str());
+					}
+				}
+				fclose(fp);
+				written = true;
+				MMU_LOG_INFO("Wrote %d maps to '%s'.\n", static_cast<int>(maps.size()), out.c_str());
+			}
+			else
 			{
 				MMU_LOG_WARN("Cannot write '%s'.\n", out.c_str());
-				return;
 			}
 
-			for (const auto &e : maps)
-			{
-				if (e.isWorkshop && !e.workshopId.empty())
-				{
-					fprintf(fp, "%s:%s\n", e.displayName.c_str(), e.workshopId.c_str());
-				}
-				else
-				{
-					fprintf(fp, "%s\n", e.mapName.c_str());
-				}
-			}
-			fclose(fp);
-
-			MMU_LOG_INFO("Wrote %d maps to '%s'.\n", static_cast<int>(maps.size()), out.c_str());
-
-			// The load that triggered this found no file, so nothing is in memory yet. Unless the server has since switched to the API pool.
+			auto fetched = std::make_shared<std::vector<MapEntry>>(std::move(maps));
 			mmu::http::QueueMainThread(
-				[out]()
+				[this, out, written, fetched]()
 				{
-					if (!g_MapLister.UsesApiPool())
+					m_generateInFlight = false;
+					// The sweep has the tiers, so LoadFromFile skips its own fetch.
+					if (!fetched->empty())
 					{
-						g_MapLister.LoadFromFile(out.c_str());
+						for (const auto &e : *fetched)
+						{
+							m_tierCache[str::ToLower(e.mapName)] = {e.classicTiers, e.vanillaTiers};
+						}
+						m_tiersFetched = std::chrono::steady_clock::now();
+					}
+					// The load that triggered this found no file, so nothing is in memory yet. Unless the server has since switched to the API pool.
+					if (written && !UsesApiPool())
+					{
+						LoadFromFile(out.c_str());
 					}
 				});
 		});
@@ -969,7 +985,7 @@ void MapLister::TierModes(bool &classic, bool &vanilla)
 }
 
 // Courses a row lists per mode.
-static const size_t MAX_COURSES = 5;
+static constexpr size_t kMaxCourses = 5;
 
 std::string MapLister::GetNameAndTiers(const MapEntry &e, bool colorize, std::string &tiers) const
 {
@@ -1014,7 +1030,7 @@ std::string MapLister::GetNameAndTiers(const MapEntry &e, bool colorize, std::st
 
 	// Render a mode's tier value. Single course -> one tier (honoring KzTierFormat).
 	// Multiple courses -> each course's tier as a number joined by "/" (e.g. "1/2/2/3");
-	// capped at MAX_COURSES with a trailing "..." when there are more.
+	// capped at kMaxCourses with a trailing "..." when there are more.
 	// Each number is colored by its own tier; the "/" stays default.
 	auto renderValue = [&](const std::vector<int> &tiers) -> std::string
 	{
@@ -1027,7 +1043,7 @@ std::string MapLister::GetNameAndTiers(const MapEntry &e, bool colorize, std::st
 			return FormatTier(tiers[0]);
 		}
 
-		size_t shown = (tiers.size() < MAX_COURSES) ? tiers.size() : MAX_COURSES;
+		size_t shown = (tiers.size() < kMaxCourses) ? tiers.size() : kMaxCourses;
 		std::string s;
 		for (size_t i = 0; i < shown; i++)
 		{
@@ -1042,7 +1058,7 @@ std::string MapLister::GetNameAndTiers(const MapEntry &e, bool colorize, std::st
 			}
 			s += std::to_string(tiers[i]);
 		}
-		if (tiers.size() > MAX_COURSES)
+		if (tiers.size() > kMaxCourses)
 		{
 			s += def;
 			s += "...";
@@ -1078,7 +1094,7 @@ int MapLister::TierCells() const
 		most = std::max({most, classic ? map.classicTiers.size() : 0, vanilla ? map.vanillaTiers.size() : 0});
 	}
 	// Two at least, which a mode's heading takes.
-	return static_cast<int>(std::max(std::min(most, MAX_COURSES), size_t(2)));
+	return static_cast<int>(std::max(std::min(most, kMaxCourses), size_t(2)));
 }
 
 std::string MapLister::GetNameAndCells(const MapEntry &e, int columns, std::vector<MenuCell> &cells) const
@@ -1097,13 +1113,14 @@ std::string MapLister::GetNameAndCells(const MapEntry &e, int columns, std::vect
 	{
 		for (size_t i = 0; i < static_cast<size_t>(columns); i++)
 		{
-			if (i < modeTiers.size() && modeTiers[i] >= 1 && modeTiers[i] <= 10)
+			// Always 1-10: TierNameToInt and AnnotationTier return nothing else.
+			if (i < modeTiers.size())
 			{
 				cells.push_back({std::to_string(modeTiers[i]), static_cast<MenuTone>(static_cast<int>(MenuTone::Tier1) + modeTiers[i] - 1)});
 			}
 			else
 			{
-				cells.push_back({i < modeTiers.size() ? std::to_string(modeTiers[i]) : std::string(), MenuTone::Default});
+				cells.push_back({std::string(), MenuTone::Default});
 			}
 		}
 	};
@@ -1126,7 +1143,7 @@ std::vector<std::string> MapLister::GetTierDetails(const MapEntry &e) const
 	const size_t courses = std::max(classic ? e.classicTiers.size() : 0, vanilla ? e.vanillaTiers.size() : 0);
 	std::vector<std::string> lines;
 	// The row's cells already show them all.
-	if (courses <= MAX_COURSES)
+	if (courses <= kMaxCourses)
 	{
 		return lines;
 	}
@@ -1148,7 +1165,7 @@ std::vector<std::string> MapLister::GetTierDetails(const MapEntry &e) const
 	return lines;
 }
 
-std::string MapLister::GetDisplayLabel(const MapEntry &e, bool colorize, const char *resetColor) const
+std::string MapLister::GetDisplayLabel(const MapEntry &e, bool colorize) const
 {
 	std::string tiers;
 	std::string name = GetNameAndTiers(e, colorize, tiers);
@@ -1159,12 +1176,8 @@ std::string MapLister::GetDisplayLabel(const MapEntry &e, bool colorize, const c
 
 	// Format: " [CKZ: x | VNL: x]".
 	const char *def = colorize ? CHAT_COLOR_DEFAULT : "";
-	std::string suffix = std::string(" ") + def + "[" + tiers + def + "]";
-	if (colorize)
-	{
-		suffix += resetColor; // restore the surrounding row color
-	}
-	return name + suffix;
+	// Trailing def: text after the label stays default.
+	return name + " " + def + "[" + tiers + def + "]" + def;
 }
 
 void MapLister::ValidateMapsAsync()
@@ -1177,6 +1190,7 @@ void MapLister::ValidateMapsAsync()
 	}
 	m_validated = true;
 	m_lastValidation = now;
+	m_deadIds.clear();
 
 	// Build list of workshop maps to validate
 	std::vector<MapEntry> workshopMaps;
@@ -1194,10 +1208,10 @@ void MapLister::ValidateMapsAsync()
 	}
 
 	// Steam accepts up to 100 items per request
-	const int BATCH = 100;
-	for (int start = 0; start < static_cast<int>(workshopMaps.size()); start += BATCH)
+	const int kBatch = 100;
+	for (int start = 0; start < static_cast<int>(workshopMaps.size()); start += kBatch)
 	{
-		int end = std::min(start + BATCH, static_cast<int>(workshopMaps.size()));
+		int end = std::min(start + kBatch, static_cast<int>(workshopMaps.size()));
 		std::vector<MapEntry> batch(workshopMaps.begin() + start, workshopMaps.begin() + end);
 
 		// The key goes in the body, since URLs end up in logs.
@@ -1209,10 +1223,8 @@ void MapLister::ValidateMapsAsync()
 
 		std::string webhook = g_RTVConfig.discord.webhookUrl;
 
-		mmu::http::PostForm("https://api.steampowered.com/ISteamRemoteStorage/"
-							"GetPublishedFileDetails/v1/",
-							postBody,
-							[batch, webhook](bool ok, std::string body)
+		mmu::http::PostForm(kSteamFileDetailsUrl, postBody,
+							[this, batch, webhook](bool ok, std::string body)
 							{
 								if (!ok)
 								{
@@ -1230,6 +1242,7 @@ void MapLister::ValidateMapsAsync()
 								}
 
 								// Check each map; result != 1 means it's dead/removed
+								auto dead = std::make_shared<std::vector<std::string>>();
 								for (const auto &e : batch)
 								{
 									auto found = results.find(e.workshopId);
@@ -1240,9 +1253,9 @@ void MapLister::ValidateMapsAsync()
 									const std::string &result = found->second;
 									if (result != "1" && result != "")
 									{
-										MMU_LOG_INFO("Dead workshop map detected: %s (id=%s, "
-													 "result=%s)\n",
+										MMU_LOG_WARN("Dead workshop map detected: %s (id=%s, result=%s), kept off the ballot.\n",
 													 e.displayName.c_str(), e.workshopId.c_str(), result.c_str());
+										dead->push_back(e.workshopId);
 
 										// Callbacks run one at a time, so no lock.
 										static std::unordered_set<std::string> s_reported;
@@ -1252,6 +1265,10 @@ void MapLister::ValidateMapsAsync()
 											mmu::discord::SendText(webhook, msg.c_str());
 										}
 									}
+								}
+								if (!dead->empty())
+								{
+									mmu::http::QueueMainThread([this, dead]() { m_deadIds.insert(dead->begin(), dead->end()); });
 								}
 							});
 	}

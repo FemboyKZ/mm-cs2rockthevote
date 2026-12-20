@@ -37,23 +37,6 @@ static bool LooksLikeWorkshopId(const char *s)
 void NominateManager::OnMapStart()
 {
 	Reset();
-	m_mapSerial++;
-}
-
-bool NominateManager::CallerStillPresent(int slot, uint64_t steamid64, uint32_t mapSerial) const
-{
-	if (mapSerial != m_mapSerial)
-	{
-		return false;
-	}
-	const PlayerInfo *pi = g_RTVPlayerManager.Get(slot);
-	return pi && pi->steamid64 == steamid64;
-}
-
-uint64_t NominateManager::CallerId(int slot) const
-{
-	const PlayerInfo *pi = g_RTVPlayerManager.Get(slot);
-	return pi ? pi->steamid64 : 0;
 }
 
 void NominateManager::Reset()
@@ -86,29 +69,45 @@ void NominateManager::DropNomination(const std::string &mapName)
 	}
 }
 
-void NominateManager::CommandNominate(int slot, const char *arg)
+bool NominateManager::NominationsOpen(int slot) const
 {
 	if (!g_RTVConfig.nominate.enabled)
 	{
 		RTV_PrintToChatT(slot, "Nominations are currently disabled.");
-		return;
+		return false;
 	}
 
 	if (!RTV_WhitelistBridge_IsPlayerAllowed(slot))
 	{
 		RTV_PrintToChatT(slot, "You must be whitelisted to use RTV.");
-		return;
+		return false;
 	}
 
 	// A nomination now could not reach the ballot.
 	if (g_MapVoteManager.IsChangeScheduled())
 	{
 		RTV_PrintToChatT(slot, "A map change is already scheduled.");
-		return;
+		return false;
 	}
 	if (g_MapVoteManager.IsVoteActive())
 	{
 		RTV_PrintToChatT(slot, "A vote is already in progress.");
+		return false;
+	}
+	return true;
+}
+
+bool NominateManager::CanNominateExternal(int slot)
+{
+	const std::string &extPerm = g_RTVConfig.permissions.nominateExternal;
+	uint32_t extFlag = extPerm.empty() ? 0 : ParseAdminFlagName(extPerm);
+	return g_RTVAdmin.CanUseCommand(slot, "nominate_ext", extFlag);
+}
+
+void NominateManager::CommandNominate(int slot, const char *arg)
+{
+	if (!NominationsOpen(slot))
+	{
 		return;
 	}
 
@@ -121,9 +120,7 @@ void NominateManager::CommandNominate(int slot, const char *arg)
 		return;
 	}
 
-	// An API lookup outlives the request: the slot can empty, be reused, or be on the next map by the time it lands.
-	uint64_t callerId = CallerId(slot);
-	uint32_t callerSerial = m_mapSerial;
+	const RTVPlayerManager::Caller caller = g_RTVPlayerManager.CallerOf(slot);
 
 	if (LooksLikeWorkshopId(arg))
 	{
@@ -135,9 +132,7 @@ void NominateManager::CommandNominate(int slot, const char *arg)
 			return;
 		}
 
-		const std::string &extPerm = g_RTVConfig.permissions.nominateExternal;
-		uint32_t extFlag = extPerm.empty() ? 0 : ParseAdminFlagName(extPerm);
-		if (!g_RTVAdmin.CanUseCommand(slot, "nominate_ext", extFlag))
+		if (!CanNominateExternal(slot))
 		{
 			RTV_PrintToChatT(slot, "You don't have permission to nominate workshop maps by ID.");
 			return;
@@ -146,9 +141,9 @@ void NominateManager::CommandNominate(int slot, const char *arg)
 		std::string wsId(arg);
 		RTV_PrintToChatT(slot, "Looking up workshop map %s...", wsId.c_str());
 		g_MapLister.LookupByWorkshopIdAsync(wsId,
-											[this, slot, callerId, callerSerial, wsId](MapEntry e)
+											[this, slot, caller, wsId](MapEntry e)
 											{
-												if (!CallerStillPresent(slot, callerId, callerSerial))
+												if (!g_RTVPlayerManager.StillPresent(caller))
 												{
 													return;
 												}
@@ -170,9 +165,7 @@ void NominateManager::CommandNominate(int slot, const char *arg)
 
 	if (!entry && matches.empty())
 	{
-		const std::string &extPerm = g_RTVConfig.permissions.nominateExternal;
-		uint32_t extFlag = extPerm.empty() ? 0 : ParseAdminFlagName(extPerm);
-		if (!g_RTVAdmin.CanUseCommand(slot, "nominate_ext", extFlag))
+		if (!CanNominateExternal(slot))
 		{
 			RTV_PrintToChatT(slot, "Map %s not found in map list.", arg);
 			return;
@@ -181,9 +174,9 @@ void NominateManager::CommandNominate(int slot, const char *arg)
 		std::string query(arg);
 		RTV_PrintToChatT(slot, "Looking up map %s via API...", query.c_str());
 		g_MapLister.LookupByNameAsync(query,
-									  [this, slot, callerId, callerSerial, query](MapEntry e, bool ambiguous)
+									  [this, slot, caller, query](MapEntry e, bool ambiguous)
 									  {
-										  if (!CallerStillPresent(slot, callerId, callerSerial))
+										  if (!g_RTVPlayerManager.StillPresent(caller))
 										  {
 											  return;
 										  }
@@ -277,7 +270,7 @@ void NominateManager::ShowMapMenu(int slot, const char *title, std::vector<std::
 
 void NominateManager::NominateMap(int slot, const MapEntry *entry)
 {
-	if (!entry)
+	if (!entry || !NominationsOpen(slot))
 	{
 		return;
 	}

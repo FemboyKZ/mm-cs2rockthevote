@@ -12,15 +12,8 @@
 #include <tier0/convar.h>
 
 #include <algorithm>
-#include <cmath>
 
 RTVManager g_RTVManager;
-
-static float CurTime()
-{
-	CGlobalVars *globals = mmu::GetGameGlobals();
-	return globals ? globals->curtime : 0.0f;
-}
 
 static bool VoteUnderWay()
 {
@@ -29,8 +22,8 @@ static bool VoteUnderWay()
 
 int RTVManager::RequiredVotes(int eligibleCount) const
 {
-	int pct = g_RTVConfig.rtv.votePercentage;
-	return static_cast<int>(std::ceil(eligibleCount * (pct / 100.0)));
+	// Integer ceil: the double product rounded e.g. 25 at 28% up to 8.
+	return (eligibleCount * g_RTVConfig.rtv.votePercentage + 99) / 100;
 }
 
 void RTVManager::OnMapStart()
@@ -38,11 +31,12 @@ void RTVManager::OnMapStart()
 	m_votes.clear();
 	m_cooldownExpireTime = 0.0f;
 	m_endOfMapVoteTriggered = false;
+	m_endOfMapVoteRefused = false;
 	m_nextEomCheckTime = 0.0f;
 	m_nextRecheckTime = 0.0f;
 	StopReminderTimer();
 
-	m_mapStartTime = CurTime();
+	m_mapStartTime = RTV_CurTime();
 
 	g_RTVTimeLimit.OnMapStart(m_mapStartTime);
 }
@@ -55,13 +49,14 @@ void RTVManager::OnPlayerDisconnect(int slot)
 void RTVManager::OnVoteEndedNoVotes()
 {
 	m_votes.clear();
-	m_cooldownExpireTime = CurTime() + static_cast<float>(g_RTVConfig.rtv.cooldown);
+	m_cooldownExpireTime = RTV_CurTime() + static_cast<float>(g_RTVConfig.rtv.cooldown);
 }
 
 void RTVManager::OnVoteCancelled()
 {
 	OnVoteEndedNoVotes();
 	m_endOfMapVoteTriggered = false;
+	m_endOfMapVoteRefused = false;
 	m_nextEomCheckTime = 0.0f;
 }
 
@@ -71,6 +66,7 @@ void RTVManager::OnMapExtended()
 	if (g_RTVTimeLimit.GetTimeLeftSeconds(timeLeft) && timeLeft > static_cast<float>(g_RTVConfig.endOfMapVote.triggerTime))
 	{
 		m_endOfMapVoteTriggered = false;
+		m_endOfMapVoteRefused = false;
 	}
 	m_nextEomCheckTime = 0.0f;
 }
@@ -140,7 +136,7 @@ void RTVManager::CommandHandler(int slot)
 		return;
 	}
 
-	float curtime = CurTime();
+	float curtime = RTV_CurTime();
 
 	if (cfg.mapStartDelay > 0 && (curtime - m_mapStartTime) < cfg.mapStartDelay)
 	{
@@ -216,12 +212,18 @@ void RTVManager::OnGameFrame()
 		CheckEndOfMapVote();
 	}
 
-	const float curtime = CurTime();
+	const float curtime = RTV_CurTime();
 	if (!g_RTVConfig.general.includeSpectator && curtime >= m_nextRecheckTime)
 	{
 		m_nextRecheckTime = curtime + 1.0f;
 		RecheckThreshold();
 	}
+}
+
+static CConVarRef<bool> &BuiltinVoteRef()
+{
+	static CConVarRef<bool> ref("mp_endmatch_votenextmap");
+	return ref;
 }
 
 void RTVManager::CheckEndOfMapVote()
@@ -231,14 +233,16 @@ void RTVManager::CheckEndOfMapVote()
 
 	if (!cfg.enabled)
 	{
+		RestoreBuiltinVote();
 		return;
 	}
 
 	// The engine's vote offers its mapgroup. Map configs can turn it back on.
-	static CConVarRef<bool> builtinVote("mp_endmatch_votenextmap");
+	CConVarRef<bool> &builtinVote = BuiltinVoteRef();
 	if (builtinVote.IsValidRef() && builtinVote.IsConVarDataAvailable() && builtinVote.Get())
 	{
 		builtinVote.Set(false);
+		m_builtinVoteOff = true;
 		MMU_LOG_INFO("Set mp_endmatch_votenextmap to 0, EndOfMapVote picks the next map.\n");
 	}
 
@@ -255,7 +259,7 @@ void RTVManager::CheckEndOfMapVote()
 		return;
 	}
 
-	float curtime = CurTime();
+	float curtime = RTV_CurTime();
 
 	// Throttle: reading the convar + math every frame is wasteful. Once/sec is
 	// plenty for a threshold measured in minutes.
@@ -273,12 +277,18 @@ void RTVManager::CheckEndOfMapVote()
 
 	if (timeLeft <= static_cast<float>(cfg.triggerTime))
 	{
+		// Retries stay quiet, else chat gets it every 30 s.
+		const bool announce = !m_endOfMapVoteRefused;
 		m_endOfMapVoteTriggered = true;
-		RTV_ChatToAllT("Map is ending soon - starting the next-map vote...");
+		if (announce)
+		{
+			RTV_ChatToAllT("Map is ending soon - starting the next-map vote...");
+		}
 		StopReminderTimer();
-		g_MapVoteManager.StartVote(false);
+		g_MapVoteManager.StartVote(false, announce);
 		// Refused, e.g. mm-cs2menus missing. Retry rather than give up for the map.
-		if (!g_MapVoteManager.IsVoteActive())
+		m_endOfMapVoteRefused = !g_MapVoteManager.IsVoteActive();
+		if (m_endOfMapVoteRefused)
 		{
 			m_endOfMapVoteTriggered = false;
 			m_nextEomCheckTime = curtime + 30.0f;
@@ -286,9 +296,24 @@ void RTVManager::CheckEndOfMapVote()
 	}
 }
 
+void RTVManager::RestoreBuiltinVote()
+{
+	if (!m_builtinVoteOff)
+	{
+		return;
+	}
+	m_builtinVoteOff = false;
+	CConVarRef<bool> &builtinVote = BuiltinVoteRef();
+	if (builtinVote.IsValidRef() && builtinVote.IsConVarDataAvailable() && !builtinVote.Get())
+	{
+		builtinVote.Set(true);
+		MMU_LOG_INFO("Set mp_endmatch_votenextmap back to 1.\n");
+	}
+}
+
 void RTVManager::PrintStatus() const
 {
-	float curtime = CurTime();
+	float curtime = RTV_CurTime();
 	MMU_LOG_INFO("RTV: enabled %d, votes %d/%d, map age %.0f s, cooldown %.0f s, reminder timer %d.\n", g_RTVConfig.rtv.enabled, GetVoteCount(),
 				 GetVotesNeeded(), curtime - m_mapStartTime, std::max(m_cooldownExpireTime - curtime, 0.0f), m_reminderTimerId);
 	MMU_LOG_INFO("EndOfMapVote: enabled %d, trigger %d s, triggered %d, next check in %.0f s.\n", g_RTVConfig.endOfMapVote.enabled,
@@ -332,5 +357,5 @@ void RTVManager::StartReminderTimer()
 void RTVManager::StopReminderTimer()
 {
 	g_Timers.KillTimer(m_reminderTimerId);
-	m_reminderTimerId = -1;
+	m_reminderTimerId = INVALID_TIMER;
 }

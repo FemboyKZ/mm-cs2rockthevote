@@ -1,20 +1,42 @@
 #include "config.h"
 #include "utils/chat_colors.h"
+#include "utils/log.h"
 #include "utils/str.h"
 #include "utils/kv_parser.h"
 
 #include <algorithm>
 #include <cstdlib>
+#include <functional>
+#include <initializer_list>
 #include <string>
+#include <unordered_set>
+#include <utility>
+#include <vector>
 
 RTVConfig g_RTVConfig;
 
+struct ConfigLoad
+{
+	RTVConfig cfg;
+	// Old names: applied last, only where the current name is absent.
+	std::vector<std::pair<std::string, std::function<void(RTVConfig &)>>> legacy;
+	std::unordered_set<std::string> given;
+};
+
+// `setting`: the current name as "section.key".
+static void Legacy(ConfigLoad *load, const char *setting, std::function<void(RTVConfig &)> apply)
+{
+	load->legacy.emplace_back(setting, std::move(apply));
+}
+
 static void ConfigHandler(const std::string &section, const std::string &key, const std::string &value, void *userdata)
 {
-	RTVConfig *cfg = static_cast<RTVConfig *>(userdata);
+	ConfigLoad *load = static_cast<ConfigLoad *>(userdata);
+	RTVConfig *cfg = &load->cfg;
 	std::string sec = str::ToLower(section);
 	std::string k = str::ToLower(key);
 	bool known = true;
+	load->given.insert(sec + "." + k);
 
 	if (sec == "rtv")
 	{
@@ -41,15 +63,15 @@ static void ConfigHandler(const std::string &section, const std::string &key, co
 		// Legacy keys, kept so an existing core.cfg keeps working.
 		else if (k == "mapchangedelay")
 		{
-			cfg->mapvote.mapChangeDelay = std::atoi(value.c_str());
+			Legacy(load, "mapvote.mapchangedelay", [v = std::atoi(value.c_str())](RTVConfig &c) { c.mapvote.mapChangeDelay = v; });
 		}
 		else if (k == "endofmapvote")
 		{
-			cfg->endOfMapVote.enabled = (value != "0");
+			Legacy(load, "endofmapvote.enabled", [v = value != "0"](RTVConfig &c) { c.endOfMapVote.enabled = v; });
 		}
 		else if (k == "endofmapvotetime")
 		{
-			cfg->endOfMapVote.triggerTime = std::atoi(value.c_str());
+			Legacy(load, "endofmapvote.triggertime", [v = std::atoi(value.c_str())](RTVConfig &c) { c.endOfMapVote.triggerTime = v; });
 		}
 		else
 		{
@@ -154,7 +176,7 @@ static void ConfigHandler(const std::string &section, const std::string &key, co
 		}
 		else if (k == "permission")
 		{
-			cfg->permissions.extend = value;
+			Legacy(load, "permissions.extend", [value](RTVConfig &c) { c.permissions.extend = value; });
 		}
 		else
 		{
@@ -173,11 +195,11 @@ static void ConfigHandler(const std::string &section, const std::string &key, co
 		}
 		else if (k == "permission")
 		{
-			cfg->permissions.nominate = value;
+			Legacy(load, "permissions.nominate", [value](RTVConfig &c) { c.permissions.nominate = value; });
 		}
 		else if (k == "externalnominatepermission")
 		{
-			cfg->permissions.nominateExternal = value;
+			Legacy(load, "permissions.nominateexternal", [value](RTVConfig &c) { c.permissions.nominateExternal = value; });
 		}
 		else
 		{
@@ -196,7 +218,7 @@ static void ConfigHandler(const std::string &section, const std::string &key, co
 		}
 		else if (k == "adminpermission")
 		{
-			cfg->permissions.admin = value;
+			Legacy(load, "permissions.admin", [value](RTVConfig &c) { c.permissions.admin = value; });
 		}
 		else if (k == "kzapimaplist")
 		{
@@ -213,7 +235,7 @@ static void ConfigHandler(const std::string &section, const std::string &key, co
 		// Old name.
 		else if (k == "discordwebhook")
 		{
-			cfg->discord.webhookUrl = value;
+			Legacy(load, "discord.webhookurl", [value](RTVConfig &c) { c.discord.webhookUrl = value; });
 		}
 		else if (k == "displaykztiers")
 		{
@@ -276,18 +298,45 @@ static void ConfigHandler(const std::string &section, const std::string &key, co
 	}
 }
 
+// `fallback` is only named in the warning.
+static void CheckChoice(const char *key, const std::string &value, std::initializer_list<const char *> choices, const char *fallback)
+{
+	for (const char *choice : choices)
+	{
+		if (value == choice)
+		{
+			return;
+		}
+	}
+	MMU_LOG_WARN("%s \"%s\" is not a known value, working as %s.\n", key, value.c_str(), fallback);
+}
+
 bool RTV_LoadConfig(const char *path, RTVConfig &config)
 {
 	// Fresh, so a removed key reverts to its default.
-	RTVConfig fresh;
-	if (!kv::LoadFile(path, ConfigHandler, &fresh))
+	ConfigLoad load;
+	if (!kv::LoadFile(path, ConfigHandler, &load))
 	{
 		return false;
 	}
+	for (auto &[setting, apply] : load.legacy)
+	{
+		if (!load.given.count(setting))
+		{
+			apply(load.cfg);
+		}
+	}
+	RTVConfig &fresh = load.cfg;
 
 	fresh.mapvote.voteDuration = std::max(fresh.mapvote.voteDuration, 1);
 	fresh.mapvote.mapChangeDelay = std::max(fresh.mapvote.mapChangeDelay, 0);
+	fresh.mapvote.minWinPercentage = std::clamp(fresh.mapvote.minWinPercentage, 0, 100);
 	fresh.rtv.votePercentage = std::clamp(fresh.rtv.votePercentage, 0, 100);
+
+	CheckChoice("Extend > Mode", fresh.extend.mode, {"auto", "roundtime", "timelimit"}, "\"auto\"");
+	CheckChoice("General > DisplayKzTiers", fresh.general.displayKzTiers, {"", "off", "none", "0", "both", "classic", "ckz", "vanilla", "vnl"},
+				"\"both\"");
+	CheckChoice("General > KzTierFormat", fresh.general.kzTierFormat, {"number", "text"}, "\"number\"");
 
 	config = std::move(fresh);
 	mmu::config::ApplyLogBlock(config.log);

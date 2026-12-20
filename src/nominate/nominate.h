@@ -21,16 +21,6 @@ public:
 	// Handle !maps command - list all maps to the player's console
 	void CommandMaps(int slot) const;
 
-	// True if the slot still holds the player who asked and the map has not changed since.
-	// Pass CallerId and MapSerial as they were when the request was made.
-	bool CallerStillPresent(int slot, uint64_t steamid64, uint32_t mapSerial) const;
-	uint64_t CallerId(int slot) const;
-
-	uint32_t MapSerial() const
-	{
-		return m_mapSerial;
-	}
-
 	// Get the ordered list of nominated map names for use in the vote builder.
 	// Returns maps sorted by nomination count (highest first), then FIFO.
 	std::vector<std::string> GetNominations() const;
@@ -55,9 +45,10 @@ private:
 	// mapName -> total nomination count
 	std::unordered_map<std::string, Nomination> m_nomCounts;
 	uint32_t m_nextNomOrder = 0;
-	// Bumped each map, so a lookup started on the previous one is recognisable.
-	uint32_t m_mapSerial = 0;
 
+	// False after telling the player why. Rechecked when a pick or lookup lands.
+	bool NominationsOpen(int slot) const;
+	static bool CanNominateExternal(int slot);
 	void NominateMap(int slot, const MapEntry *entry);
 	void DropNomination(const std::string &mapName);
 	void ShowNominateMenu(int slot);

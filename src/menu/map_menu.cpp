@@ -80,7 +80,7 @@ void RTV_ShowMapMenu(int slot, const MapMenu &menu, const MapMenuView &view)
 		def.columns.push_back({label, tierCells, arrow(mode)});
 		sorts.push_back(mode);
 
-		RTVMenuChip chip;
+		MenuChip chip;
 		chip.label = label;
 		for (int tier = 1; tier <= 10; tier++)
 		{

@@ -85,23 +85,13 @@ void RTVMenuBridge::ShowMenu(int slot, const RTVMenuDef &def)
 			callbacks[item](s);
 		}
 	};
-	for (const RTVMenuChip &chip : def.chips)
-	{
-		MenuChip out;
-		out.label = chip.label;
-		out.options = chip.options;
-		out.selected = chip.selected;
-		spec.chips.push_back(std::move(out));
-	}
+	spec.chips = def.chips;
 	if (def.onChip)
 	{
 		spec.onChip = [onChip = def.onChip](MenuHandle, int s, int chip, int selected) { onChip(s, chip, selected); };
 	}
 	spec.emptyTitle = def.emptyText;
-	for (const RTVMenuColumn &column : def.columns)
-	{
-		spec.columns.push_back({column.label, column.cells, column.sort});
-	}
+	spec.columns = def.columns;
 	if (def.onColumn)
 	{
 		spec.onColumn = [onColumn = def.onColumn](MenuHandle, int s, int column) { onColumn(s, column); };

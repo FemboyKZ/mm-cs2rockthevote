@@ -93,7 +93,11 @@ void RTVTimerSystem::Process(float curtime)
 	m_timers.erase(std::remove_if(m_timers.begin(), m_timers.end(), [](const TimerEntry &e) { return e.killed; }), m_timers.end());
 }
 
+// Marked, not cleared: a callback may call this mid-Process.
 void RTVTimerSystem::KillAll()
 {
-	m_timers.clear();
+	for (TimerEntry &e : m_timers)
+	{
+		e.killed = true;
+	}
 }

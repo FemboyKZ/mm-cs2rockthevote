@@ -26,6 +26,25 @@ public:
 
 	// False for spectators and dead players alike, both are observers on the client.
 	bool IsAlive(int slot);
+
+	// For a reply that outlives the request: the slot may since be empty, reused, or on the next map.
+	struct Caller
+	{
+		int slot = -1;
+		uint64_t steamid64 = 0;
+		uint32_t mapSerial = 0;
+	};
+
+	Caller CallerOf(int slot) const;
+	bool StillPresent(const Caller &caller) const;
+
+	void OnMapStart()
+	{
+		m_mapSerial++;
+	}
+
+private:
+	uint32_t m_mapSerial = 0;
 };
 
 extern RTVPlayerManager g_RTVPlayerManager;

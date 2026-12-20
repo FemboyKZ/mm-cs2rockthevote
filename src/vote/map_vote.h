@@ -35,7 +35,8 @@ public:
 
 	// Start a vote. isRTV=true adds a "Don't Change" option.
 	// Uses nominations first, fills remainder with random maps.
-	void StartVote(bool isRTV);
+	// announceRefusal false: refusals stay out of chat.
+	void StartVote(bool isRTV, bool announceRefusal = true);
 
 	// Returns whether a vote is currently in progress
 	bool IsVoteActive() const
@@ -81,6 +82,9 @@ public:
 	// Force end any in-progress vote and reset (map end)
 	void Reset();
 
+	// Level shutdown: reads the workshop id while the map is mounted, then resets.
+	void OnMapEnd();
+
 	// No menu calls as in Reset: mm-cs2menus may already be unloaded.
 	void OnUnload();
 
@@ -106,6 +110,9 @@ private:
 	// Read from the mount on first use, the id this plugin changed to until then.
 	mutable std::string m_currentWorkshopId;
 	mutable bool m_workshopIdRead = false;
+	const std::string &CurrentWorkshopId() const;
+	// Becomes m_currentWorkshopId when the map loads.
+	std::string m_changingToWorkshopId;
 
 	struct RecentMap
 	{
@@ -124,11 +131,11 @@ private:
 	std::unordered_set<int> m_dismissed;        // closed the vote menu without voting
 
 	// Timers
-	int m_countdownTimerId = -1;
-	int m_changeTimerId = -1;
-	int m_reminderTimerId = -1;
-	int m_verifyTimerId = -1;
-	int m_failureTimerId = -1; // detects if map change never fires
+	int m_countdownTimerId = INVALID_TIMER;
+	int m_changeTimerId = INVALID_TIMER;
+	int m_reminderTimerId = INVALID_TIMER;
+	int m_verifyTimerId = INVALID_TIMER;
+	int m_failureTimerId = INVALID_TIMER; // detects if map change never fires
 	float m_voteEndTime = 0.0f;
 
 	void BuildOptions(const std::vector<std::string> &nominations, bool includeNoChange);
@@ -145,6 +152,7 @@ private:
 	bool ShowVoteNotice(int slot);
 	void SendCountdownReminder(int secsLeft);
 	void SendChoiceReminders();
+	void StopBallot();
 	void FinishVote();
 	void StartRunoff(const std::vector<int> &tiedIndices);
 	void ScheduleChange(const VoteOption &winner, int delaySecs);
@@ -155,11 +163,11 @@ private:
 	// host_workshop_map on an addon that isn't on disk drops the server onto the "error" map,
 	// so an absent winner is downloaded first and only then loaded.
 	void BeginMapChange(const MapEntry &entry);
-	bool WaitForWorkshopMap(const MapEntry &entry);
+	void WaitForWorkshopMap(const MapEntry &entry);
 	// Hands the map back to the players rather than leaving a change half-scheduled.
 	void GiveBackChange(const MapEntry &failed);
 
-	int m_downloadTimerId = -1;
+	int m_downloadTimerId = INVALID_TIMER;
 	bool m_downloadReady = false;
 	mmu::workshop::PendingDownload m_pendingDownload;
 
