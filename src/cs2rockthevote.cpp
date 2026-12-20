@@ -640,7 +640,13 @@ static void RTV_MapsConsoleCommand(const CCommandContext &context, const CComman
 
 static void RTV_RegisterMapsCommand()
 {
-	if (!s_mapsCommand && !g_pICvar->FindConCommand("mm_maps").IsValidRef())
+	if (s_mapsCommand)
+	{
+		return;
+	}
+	// A released command stays listed, only without a callback.
+	ConCommandRef held = g_pICvar->FindConCommand("mm_maps");
+	if (!held.IsValidRef() || !held.HasCallback())
 	{
 		s_mapsCommand =
 			new ConCommand("mm_maps", RTV_MapsConsoleCommand, "List available maps to your console", FCVAR_RELEASE | FCVAR_CLIENT_CAN_EXECUTE);
