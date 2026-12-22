@@ -2,6 +2,7 @@
 #define _INCLUDE_RTV_COMMON_H_
 
 #include "interfaces/cs2admin/admin_access.h"
+#include "game/print.h"
 #include "utils/chat_colors.h"
 #include "sdk/plugin_globals.h"
 
@@ -26,9 +27,6 @@ class CGameEntitySystem;
 extern CGameEntitySystem *g_pEntitySystem;
 
 extern mmu::AdminAccess g_RTVAdmin;
-
-// CGlobalVars accessor, only valid during an active game
-#include "game/print.h"
 
 // 0 with no game running.
 inline float RTV_CurTime()

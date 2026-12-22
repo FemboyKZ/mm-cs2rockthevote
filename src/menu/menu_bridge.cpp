@@ -42,16 +42,16 @@ bool RTVMenuBridge::Available() const
 	return m_menus.Available();
 }
 
-void RTVMenuBridge::ShowMenu(int slot, const RTVMenuDef &def)
+MenuHandle RTVMenuBridge::ShowMenu(int slot, const RTVMenuDef &def)
 {
 	if (!mmu::ValidSlot(slot))
 	{
-		return;
+		return kInvalidMenuHandle;
 	}
 	if (!m_menus)
 	{
 		RTV_PrintToChatT(slot, "Menus need the mm-cs2menus plugin.");
-		return;
+		return kInvalidMenuHandle;
 	}
 
 	// The select callback gets the index into the items, the order they were added in.
@@ -109,17 +109,13 @@ void RTVMenuBridge::ShowMenu(int slot, const RTVMenuDef &def)
 	};
 
 	// A refusal tells nobody: another plugin's menus are on screen, or mm-cs2menus tells the player the server lacks the addon.
-	m_menus.Show(slot, std::move(spec), def.show);
+	return m_menus.Show(slot, std::move(spec), def.show);
 }
 
-void RTVMenuBridge::CloseMenu(int slot)
+void RTVMenuBridge::CloseMenu(int slot, MenuHandle menu)
 {
-	if (!m_menus)
-	{
-		return;
-	}
 	// CancelMenu closes whatever is on screen.
-	if (m_menus.Owns(slot, m_menus->GetActiveMenu(slot)))
+	if (m_menus && m_menus.Owns(slot, menu) && m_menus->GetActiveMenu(slot) == menu)
 	{
 		m_menus->CancelMenu(slot);
 	}

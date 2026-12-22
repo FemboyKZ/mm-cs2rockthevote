@@ -6,7 +6,7 @@
 
 #include <unordered_set>
 
-// The !rtv petition and the end-of-map trigger. Whether a vote runs or a change is scheduled is MapVoteManager's to say.
+// The !rtv petition. Whether a vote runs is MapVoteManager's to say, whether a change is scheduled MapChanger's.
 class RTVManager
 {
 public:
@@ -19,7 +19,7 @@ public:
 	// Handle !rtv from a player slot. Opens the ballot when a vote is already running.
 	void CommandHandler(int slot);
 
-	// The end-of-map vote, and the threshold while spectators are left out, which a team change can cross unannounced.
+	// Rechecks the threshold while spectators are left out, which a team change can cross unannounced.
 	void OnGameFrame();
 
 	// A leaving player lowers the required count, which can complete a petition nobody else will push over the line.
@@ -29,19 +29,7 @@ public:
 	// The vote ended with no result, or an RTV vote was refused: the petition starts over after the cooldown.
 	void OnVoteEndedNoVotes();
 
-	// An admin cancelled a running vote or a scheduled change.
-	// Every gate goes back to where it was before the vote, including the end-of-map latch,
-	// otherwise the map has no way left to end.
-	void OnVoteCancelled();
-
-	// Re-arm the end-of-map vote after an extension.
-	// Stays latched when the extension was shorter than EndOfMapVote.TriggerTime, which would re-fire at once.
-	void OnMapExtended();
-
 	void PrintStatus() const;
-
-	// Undoes our mp_endmatch_votenextmap 0.
-	void RestoreBuiltinVote();
 
 	// Eligible voters only.
 	int GetVoteCount() const;
@@ -59,16 +47,9 @@ private:
 	std::unordered_set<int> m_votes;
 	float m_cooldownExpireTime = 0.0f;
 	float m_mapStartTime = 0.0f;
-	bool m_endOfMapVoteTriggered = false;
-	// Retries go unannounced.
-	bool m_endOfMapVoteRefused = false;
-	bool m_builtinVoteOff = false;
-	float m_nextEomCheckTime = 0.0f;
 	float m_nextRecheckTime = 0.0f;
 
-	int RequiredVotes(int eligibleCount) const;
-	bool IsThresholdReached(int eligibleCount) const;
-	void CheckEndOfMapVote();
+	bool IsThresholdReached() const;
 	void StartRtvVote();
 	void StartReminderTimer();
 	void StopReminderTimer();

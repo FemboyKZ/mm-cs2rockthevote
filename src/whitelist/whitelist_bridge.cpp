@@ -1,23 +1,21 @@
 #include "whitelist_bridge.h"
-#include "interfaces/interface_bridge.h"
 #include "utils/log.h"
-#include "src/common.h"
 
-static mmu::InterfaceBridge<ICS2Whitelist> s_whitelist(CS2WHITELIST_INTERFACE);
+RTVWhitelistBridge g_RTVWhitelist;
 
-void RTV_WhitelistBridge_Init()
+void RTVWhitelistBridge::Init()
 {
 	// A whitelist loaded after us was already reported by OnPluginLoad's refresh.
-	RTV_WhitelistBridge_Refresh();
-	if (!s_whitelist)
+	Refresh();
+	if (!m_whitelist)
 	{
-		MMU_LOG_WARN("mm-cs2whitelist not found - RTV available to all players.\n");
+		MMU_LOG_INFO("mm-cs2whitelist not found - RTV available to all players.\n");
 	}
 }
 
-void RTV_WhitelistBridge_Refresh()
+void RTVWhitelistBridge::Refresh()
 {
-	switch (s_whitelist.Refresh())
+	switch (m_whitelist.Refresh())
 	{
 		case mmu::BridgeChange::Loaded:
 			MMU_LOG_INFO("mm-cs2whitelist loaded - RTV restricted to whitelisted players.\n");
@@ -30,17 +28,17 @@ void RTV_WhitelistBridge_Refresh()
 	}
 }
 
-void RTV_WhitelistBridge_Shutdown()
+void RTVWhitelistBridge::Shutdown()
 {
-	s_whitelist.Shutdown();
+	m_whitelist.Shutdown();
 }
 
-bool RTV_WhitelistBridge_Available()
+bool RTVWhitelistBridge::Available() const
 {
-	return s_whitelist.Available();
+	return m_whitelist.Available();
 }
 
-bool RTV_WhitelistBridge_IsPlayerAllowed(int slot)
+bool RTVWhitelistBridge::IsPlayerAllowed(int slot) const
 {
 	// Console always passes.
 	if (slot < 0)
@@ -49,17 +47,17 @@ bool RTV_WhitelistBridge_IsPlayerAllowed(int slot)
 	}
 
 	// No whitelist plugin loaded -> permissive (RTV stays open to all players).
-	if (!s_whitelist)
+	if (!m_whitelist)
 	{
 		return true;
 	}
 
 	// Confirmed-allowed cache short-circuits the full check.
-	if (s_whitelist->IsPlayerWhitelistCached(slot))
+	if (m_whitelist->IsPlayerWhitelistCached(slot))
 	{
 		return true;
 	}
 
 	// Not the rejection cache: it stays set while the whitelist is switched off.
-	return s_whitelist->IsPlayerWhitelisted(slot);
+	return m_whitelist->IsPlayerWhitelisted(slot);
 }

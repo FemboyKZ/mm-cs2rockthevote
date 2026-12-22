@@ -6,6 +6,8 @@
 // so it mirrors mp_timelimit and the mp_roundtime family to one value, capped at 1440.
 // Nothing here links against cs2kz. The mode comes from the convar bounds instead.
 
+#include <string>
+
 enum class LimitSource
 {
 	None,
@@ -24,7 +26,7 @@ struct ExtendResult
 class RTVTimeLimit
 {
 public:
-	void OnMapStart(float curtime);
+	void OnMapStart();
 
 	// Raises the mp_roundtime family max to the configured ceiling.
 	// Skipped when another plugin already raised it.
@@ -32,8 +34,6 @@ public:
 
 	// Must run on Unload: the engine holds a pointer to the max, and it lives here.
 	void RestoreRoundTimeCap();
-
-	LimitSource GetSource() const;
 
 	// Returns false when no time limit applies.
 	// `seconds` goes negative once the limit has already passed, which callers still need to act on.
@@ -49,6 +49,9 @@ public:
 
 	// Adds `minutes`, trimmed to whatever fits under the convar max.
 	ExtendResult Extend(int minutes);
+
+	// !extend [minutes], after the permission check. `arg` "" or 0 is the configured step.
+	void CommandExtend(int slot, const std::string &arg);
 
 	// Logs the non-time conditions that can end the map before any extension pays off.
 	void LogCompetingEndConditions() const;

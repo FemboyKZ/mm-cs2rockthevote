@@ -117,6 +117,16 @@
 		"en"	"{red}You already nominated {default}%s{red}."
 		"chi"	"{red}你已经预订过 {default}%s{red}。"
 	}
+	"%s is not available right now."
+	{
+		"en"	"{default}%s{red} is not available right now."
+		"chi"	"{default}%s{red} 目前不可用。"
+	}
+	"This replaces your nomination of %s."
+	{
+		"en"	"This replaces your nomination of {green}%s{default}."
+		"chi"	"将替换你之前预订的 {green}%s{default}。"
+	}
 	"%s nominated %s for the next map."
 	{
 		"en"	"{green}%s{default} nominated {green}%s{default} for the next map."
@@ -181,6 +191,11 @@
 		"en"	"{red}The map pool has not loaded yet, try again shortly."
 		"chi"	"{red}地图池尚未加载完成，请稍后再试。"
 	}
+	"There are no maps to vote for."
+	{
+		"en"	"{red}There are no maps to vote for."
+		"chi"	"{red}没有可供投票的地图。"
+	}
 	"Map is ending soon - starting the next-map vote..."
 	{
 		"en"	"Map is ending soon - starting the next-map vote..."
@@ -206,15 +221,15 @@
 		"en"	"Map vote ends in {green}%d{default} second(s). Vote now!"
 		"chi"	"地图投票还剩 {green}%d{default} 秒，请尽快投票！"
 	}
-	"You haven't voted yet. Type %crevote or %crtv to vote."
+	"You haven't voted yet. Type %cvote to vote."
 	{
-		"en"	"You haven't voted yet. Type {green}%crevote{default} or {green}%crtv{default} to vote."
-		"chi"	"你还没投票，输入 {green}%crevote{default} 或 {green}%crtv{default} 即可投票。"
+		"en"	"You haven't voted yet. Type {green}%cvote{default} to vote."
+		"chi"	"你还没投票，输入 {green}%cvote{default} 即可投票。"
 	}
-	"All players voted! Vote ending in 5 second(s)."
+	"All players voted! Vote ending in %d second(s)."
 	{
-		"en"	"All players voted! Vote ending in {green}5{default} second(s)."
-		"chi"	"所有玩家都已投票！投票将在 {green}5{default} 秒后结束。"
+		"en"	"All players voted! Vote ending in {green}%d{default} second(s)."
+		"chi"	"所有玩家都已投票！投票将在 {green}%d{default} 秒后结束。"
 	}
 	"There is no vote in progress."
 	{
@@ -273,15 +288,15 @@
 		"en"	"Nobody voted. Picking a map at random."
 		"chi"	"无人投票，将随机选择一张地图。"
 	}
+	"The match is over, the map can't be kept. Picking one at random."
+	{
+		"en"	"The match is over, the map can't be kept. Picking one at random."
+		"chi"	"比赛已结束，无法保留当前地图，将随机选择一张地图。"
+	}
 	"The map has ended. Changing to %s."
 	{
 		"en"	"The map has ended. Changing to {green}%s{default}."
 		"chi"	"当前地图已结束，正在切换到 {green}%s{default}。"
-	}
-	"Vote ended with no options."
-	{
-		"en"	"{red}Vote ended with no options."
-		"chi"	"{red}投票已结束，没有可选项。"
 	}
 
 	// Map vote: cancelled by an admin
@@ -330,6 +345,7 @@
 	"%s is not a number of minutes."
 	{
 		"en"	"{default}%s{red} is not a number of minutes."
+		"chi"	"{default}%s{red} 不是有效的分钟数。"
 	}
 	"This map has no time limit to extend."
 	{
@@ -412,15 +428,15 @@
 	}
 
 	// Console map list
+	"The map list is in your console."
+	{
+		"en"	"The map list is in your console."
+		"chi"	"地图列表已显示在控制台中。"
+	}
 	"Available maps (%d):"
 	{
 		"en"	"Available maps (%d):"
-		"chi"	"可用地图(共 %d 张)"
-	}
-	"No maps loaded."
-	{
-		"en"	"No maps loaded."
-		"chi"	"尚未加载任何地图。"
+		"chi"	"可用地图(共 %d 张)："
 	}
 
 	// Menus: titles

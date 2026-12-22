@@ -27,7 +27,7 @@ Arguments are `key=value` pairs like cs2kz's, and a command's one argument can b
 | `!rtv`               | `mm_rtv`        | open                           | Rock the vote for a map change                         |
 | `!nominate`, `!nom`  | `mm_nominate`   | `Permissions.Nominate`         | Nominate a map                                         |
 | -                    | -               | `Permissions.NominateExternal` | `nominate_ext`: nominating off-list / workshop-ID maps |
-| `!maps`, `!listmaps` | `mm_maps`       | open                           | List available maps                                    |
+| `!maps`, `!listmaps` | `mm_maps`       | open                           | List available maps in your console                    |
 | `!reloadmaps`        | `mm_reloadmaps` | `Permissions.Admin`            | Admin: reload the map list                             |
 | `!vote`              | `mm_vote`       | open                           | Open the ballot of an active vote                      |
 | `!revote`            | `mm_revote`     | open                           | Change your vote in an active vote                     |
@@ -42,7 +42,7 @@ Config permissions in `cfg/cs2rtv/core.cfg` accept a flag letter (`b`), a named 
 
 That value becomes the command's default flag; an `admin_overrides.cfg` entry overrides it.
 
-Override keys are the chat names without `!`. `nom` uses `nominate`. The command group is `@cs2rtv`.
+Override keys are the chat names without `!`. `nom` uses `nominate`, `listmaps` uses `maps`. The command group is `@cs2rtv`.
 
 ## admin_overrides.cfg examples
 

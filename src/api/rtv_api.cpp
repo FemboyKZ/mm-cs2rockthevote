@@ -2,63 +2,20 @@
 #include "src/common.h"
 #include "src/config/config.h"
 #include "src/lang/translations.h"
+#include "src/maplist/map_commands.h"
 #include "src/maplist/map_lister.h"
+#include "src/maplist/map_tiers.h"
 #include "src/menu/map_menu.h"
 #include "src/menu/menu_bridge.h"
-#include "src/player/player_manager.h"
 #include "src/rtv/rtv_manager.h"
 #include "src/utils/print_utils.h"
+#include "src/vote/map_change.h"
 #include "src/vote/map_vote.h"
 
 #include <map>
 #include <new>
 #include <string>
 #include <utility>
-
-void RTV_ReloadMaps(int slot)
-{
-	if (g_MapLister.UsesApiPool())
-	{
-		RTV_PrintToChatT(slot, "Refreshing the map pool from the CS2KZ API...");
-
-		// A running ballot holds copies of its maps, so the pool can change under it.
-		const RTVPlayerManager::Caller caller = g_RTVPlayerManager.CallerOf(slot);
-		g_MapLister.RefreshAsync(
-			[slot, caller](int count)
-			{
-				// The server console has no slot to go stale.
-				if (slot >= 0 && !g_RTVPlayerManager.StillPresent(caller))
-				{
-					return;
-				}
-				if (count < 0)
-				{
-					RTV_PrintToChatT(slot, "Failed to refresh the map pool.");
-				}
-				else
-				{
-					RTV_PrintToChatT(slot, "Map pool refreshed. (%d maps)", count);
-				}
-			});
-		return;
-	}
-
-	if (g_MapVoteManager.IsVoteActive() || g_MapVoteManager.IsChangeScheduled())
-	{
-		g_MapVoteManager.CancelVote();
-		RTV_ChatToAllT("Map list reloaded by admin - active vote cancelled.");
-	}
-
-	int count = g_MapLister.Reload();
-	if (count < 0)
-	{
-		RTV_PrintToChatT(slot, "Failed to reload map list.");
-	}
-	else
-	{
-		RTV_PrintToChatT(slot, "Map list reloaded. (%d maps)", count);
-	}
-}
 
 // Public status/maplist interface, queried via CS2RTV_INTERFACE.
 class CS2RTVAPI : public ICS2RTV
@@ -75,7 +32,7 @@ class CS2RTVAPI : public ICS2RTV
 
 	bool IsMapChangeScheduled() override
 	{
-		return g_MapVoteManager.IsChangeScheduled();
+		return g_MapChanger.IsScheduled();
 	}
 
 	int GetRTVVoteCount() override
@@ -118,7 +75,7 @@ class CS2RTVAPI : public ICS2RTV
 
 	const char *GetCurrentMap() override
 	{
-		return g_MapVoteManager.GetCurrentMap();
+		return g_MapChanger.GetCurrentMap();
 	}
 
 	const char *GetMapMenuLabel(int index) override
@@ -129,13 +86,13 @@ class CS2RTVAPI : public ICS2RTV
 			return "";
 		}
 		static std::string label;
-		label = g_MapLister.GetDisplayLabel(*e, false);
+		label = RTV_MapLabel(*e, false);
 		return label.c_str();
 	}
 
 	void CancelVote() override
 	{
-		if (g_MapVoteManager.IsVoteActive() || g_MapVoteManager.IsChangeScheduled())
+		if (g_MapVoteManager.IsVoteActive() || g_MapChanger.IsScheduled())
 		{
 			g_MapVoteManager.CancelVote();
 			RTV_ChatToAllT("The map is being changed - active vote cancelled.");
@@ -151,11 +108,11 @@ class CS2RTVAPI : public ICS2RTV
 		m_mapPicks[{slot, owner}] = std::move(onPick);
 
 		MapMenu menu;
-		menu.title = title;
+		menu.title = title ? title : "";
 		menu.show = push ? MenuShow::Push : MenuShow::Display;
 		menu.mark = [](int playerSlot, const MapEntry &e, bool &disabled)
 		{
-			disabled = g_MapVoteManager.IsCurrentMap(e);
+			disabled = g_MapChanger.IsCurrentMap(e);
 			return disabled ? " " + RTV_Translate(playerSlot, "[current]") : std::string();
 		};
 		// Looked up per pick, so CloseMapMenus takes effect. By owner too, so another plugin's menu on the slot keeps its own.

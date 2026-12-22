@@ -1,14 +1,17 @@
 #include "nominate.h"
-#include "utils/log.h"
 #include "src/common.h"
 #include "src/config/config.h"
 #include "src/lang/translations.h"
+#include "src/maplist/map_lister.h"
+#include "src/maplist/map_lookup.h"
+#include "src/maplist/map_tiers.h"
 #include "src/menu/map_menu.h"
-#include "src/menu/menu_bridge.h"
 #include "src/player/player_manager.h"
 #include "src/utils/print_utils.h"
+#include "src/vote/map_change.h"
 #include "src/vote/map_vote.h"
 #include "src/whitelist/whitelist_bridge.h"
+#include "utils/log.h"
 #include "utils/str.h"
 
 #include <algorithm>
@@ -35,11 +38,6 @@ static bool LooksLikeWorkshopId(const char *s)
 }
 
 void NominateManager::OnMapStart()
-{
-	Reset();
-}
-
-void NominateManager::Reset()
 {
 	m_playerNoms.clear();
 	m_nomCounts.clear();
@@ -76,15 +74,20 @@ bool NominateManager::NominationsOpen(int slot) const
 		RTV_PrintToChatT(slot, "Nominations are currently disabled.");
 		return false;
 	}
+	if (!g_RTVConfig.mapvote.enabled)
+	{
+		RTV_PrintToChatT(slot, "Map voting is currently disabled.");
+		return false;
+	}
 
-	if (!RTV_WhitelistBridge_IsPlayerAllowed(slot))
+	if (!g_RTVWhitelist.IsPlayerAllowed(slot))
 	{
 		RTV_PrintToChatT(slot, "You must be whitelisted to use RTV.");
 		return false;
 	}
 
 	// A nomination now could not reach the ballot.
-	if (g_MapVoteManager.IsChangeScheduled())
+	if (g_MapChanger.IsScheduled())
 	{
 		RTV_PrintToChatT(slot, "A map change is already scheduled.");
 		return false;
@@ -134,102 +137,86 @@ void NominateManager::CommandNominate(int slot, const char *arg)
 
 		if (!CanNominateExternal(slot))
 		{
-			RTV_PrintToChatT(slot, "You don't have permission to nominate workshop maps by ID.");
+			RTV_PrintToChatT(slot, g_MapLister.ApiPending() ? "The map pool has not loaded yet, try again shortly."
+															: "You don't have permission to nominate workshop maps by ID.");
 			return;
 		}
 
 		std::string wsId(arg);
 		RTV_PrintToChatT(slot, "Looking up workshop map %s...", wsId.c_str());
-		g_MapLister.LookupByWorkshopIdAsync(wsId,
-											[this, slot, caller, wsId](MapEntry e)
-											{
-												if (!g_RTVPlayerManager.StillPresent(caller))
-												{
-													return;
-												}
-												if (e.mapName.empty())
-												{
-													MMU_LOG_WARN("Workshop lookup failed for ID %s\n", wsId.c_str());
-													RTV_PrintToChatT(slot, "Workshop map %s not found.", wsId.c_str());
-													return;
-												}
-												const MapEntry *added = g_MapLister.AddDynamicMap(e);
-												MMU_LOG_INFO("Workshop map '%s' added dynamically from API.\n", added->mapName.c_str());
-												NominateMap(slot, added);
-											});
+		RTV_LookupMapById(wsId,
+						  [this, slot, caller, wsId](MapEntry e)
+						  {
+							  if (!g_RTVPlayerManager.StillPresent(caller))
+							  {
+								  return;
+							  }
+							  if (e.mapName.empty())
+							  {
+								  MMU_LOG_WARN("Workshop lookup failed for ID %s\n", wsId.c_str());
+								  RTV_PrintToChatT(slot, "Workshop map %s not found.", wsId.c_str());
+								  return;
+							  }
+							  const MapEntry *added = g_MapLister.AddDynamicMap(e);
+							  MMU_LOG_INFO("Workshop map '%s' added dynamically from API.\n", added->mapName.c_str());
+							  NominateMap(slot, added);
+						  });
 		return;
 	}
 
 	std::vector<const MapEntry *> matches;
 	const MapEntry *entry = g_MapLister.Resolve(arg, &matches);
 
-	if (!entry && matches.empty())
+	if (entry)
+	{
+		NominateMap(slot, entry);
+		return;
+	}
+
+	if (matches.empty())
 	{
 		if (!CanNominateExternal(slot))
 		{
+			if (g_MapLister.ApiPending())
+			{
+				RTV_PrintToChatT(slot, "The map pool has not loaded yet, try again shortly.");
+				return;
+			}
 			RTV_PrintToChatT(slot, "Map %s not found in map list.", arg);
 			return;
 		}
 
 		std::string query(arg);
 		RTV_PrintToChatT(slot, "Looking up map %s via API...", query.c_str());
-		g_MapLister.LookupByNameAsync(query,
-									  [this, slot, caller, query](MapEntry e, bool ambiguous)
-									  {
-										  if (!g_RTVPlayerManager.StillPresent(caller))
-										  {
-											  return;
-										  }
-										  if (!e.mapName.empty())
-										  {
-											  const MapEntry *added = g_MapLister.AddDynamicMap(e);
-											  MMU_LOG_INFO("Map '%s' added dynamically from CS2KZ API.\n", added->mapName.c_str());
-											  NominateMap(slot, added);
-										  }
-										  else
-										  {
-											  MMU_LOG_INFO("API lookup for '%s' returned no results.\n", query.c_str());
-											  RTV_PrintToChatT(slot, ambiguous ? "Several maps match %s, type the full name." : "Map %s not found.",
-															   query.c_str());
-										  }
-									  });
+		RTV_LookupMapByName(query,
+							[this, slot, caller, query](MapEntry e, bool ambiguous)
+							{
+								if (!g_RTVPlayerManager.StillPresent(caller))
+								{
+									return;
+								}
+								if (!e.mapName.empty())
+								{
+									const MapEntry *added = g_MapLister.AddDynamicMap(e);
+									MMU_LOG_INFO("Map '%s' added dynamically from CS2KZ API.\n", added->mapName.c_str());
+									NominateMap(slot, added);
+								}
+								else
+								{
+									MMU_LOG_INFO("API lookup for '%s' returned no results.\n", query.c_str());
+									RTV_PrintToChatT(slot, ambiguous ? "Several maps match %s, type the full name." : "Map %s not found.",
+													 query.c_str());
+								}
+							});
 		return;
 	}
 
-	if (!entry && matches.size() > 1)
+	std::vector<std::string> names;
+	for (auto *m : matches)
 	{
-		std::vector<std::string> names;
-		for (auto *m : matches)
-		{
-			names.push_back(m->mapName);
-		}
-		ShowMapMenu(slot, "Matching maps", std::move(names));
-		return;
+		names.push_back(m->mapName);
 	}
-
-	NominateMap(slot, entry ? entry : matches[0]);
-}
-
-void NominateManager::CommandMaps(int slot) const
-{
-	const auto &maps = g_MapLister.GetMaps();
-	if (maps.empty())
-	{
-		RTV_PrintToClient(slot, "%s", RTV_Translate(slot, "No maps loaded.").c_str());
-		return;
-	}
-	RTV_PrintToClient(slot, RTV_Translate(slot, "Available maps (%d):").c_str(), static_cast<int>(maps.size()));
-	std::vector<const MapEntry *> sorted;
-	sorted.reserve(maps.size());
-	for (const auto &e : maps)
-	{
-		sorted.push_back(&e);
-	}
-	SortMapsByName(sorted);
-	for (const MapEntry *e : sorted)
-	{
-		RTV_PrintToClient(slot, "  %s", g_MapLister.GetDisplayLabel(*e, false).c_str());
-	}
+	ShowMapMenu(slot, "Matching maps", std::move(names));
 }
 
 void NominateManager::ShowNominateMenu(int slot)
@@ -249,8 +236,9 @@ void NominateManager::ShowMapMenu(int slot, const char *title, std::vector<std::
 		{
 			mark += " " + RTV_Translate(playerSlot, "[nominated]");
 		}
-		disabled = g_MapVoteManager.IsCurrentMap(e);
-		if (disabled)
+		const bool current = g_MapChanger.IsCurrentMap(e);
+		disabled = current || !MapVoteManager::IsPlayable(e);
+		if (current)
 		{
 			mark += " " + RTV_Translate(playerSlot, "[current]");
 		}
@@ -276,11 +264,17 @@ void NominateManager::NominateMap(int slot, const MapEntry *entry)
 	}
 
 	const std::string &mapName = entry->mapName;
-	std::string display = g_MapLister.GetDisplayLabel(*entry);
+	std::string display = RTV_MapLabel(*entry);
 
-	if (g_MapVoteManager.IsCurrentMap(*entry))
+	if (g_MapChanger.IsCurrentMap(*entry))
 	{
 		RTV_PrintToChatT(slot, "You cannot nominate the current map.");
+		return;
+	}
+
+	if (!MapVoteManager::IsPlayable(*entry))
+	{
+		RTV_PrintToChatT(slot, "%s is not available right now.", display.c_str());
 		return;
 	}
 
@@ -299,6 +293,8 @@ void NominateManager::NominateMap(int slot, const MapEntry *entry)
 	if (limit > 0 && static_cast<int>(playerList.size()) >= limit)
 	{
 		// Remove oldest nomination to make room
+		const MapEntry *oldest = g_MapLister.FindExact(playerList.front());
+		RTV_PrintToChatT(slot, "This replaces your nomination of %s.", oldest ? RTV_MapLabel(*oldest).c_str() : playerList.front().c_str());
 		DropNomination(playerList.front());
 		playerList.erase(playerList.begin());
 	}

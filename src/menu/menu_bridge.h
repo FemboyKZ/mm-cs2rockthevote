@@ -69,8 +69,9 @@ public:
 	bool Available() const;
 
 	// Tells the player when mm-cs2menus is missing.
-	void ShowMenu(int slot, const RTVMenuDef &def);
-	void CloseMenu(int slot);
+	MenuHandle ShowMenu(int slot, const RTVMenuDef &def);
+	// Only while it is the menu on screen.
+	void CloseMenu(int slot, MenuHandle menu);
 	bool HasMenu(int slot);
 
 	bool ShowNotice(int slot, const std::string &title, const std::string &text, const std::string &hint, float seconds, MenuItemCallback onMouse1);

@@ -1,7 +1,9 @@
 #include "map_menu.h"
 #include "menu_bridge.h"
 #include "src/lang/translations.h"
-#include "src/utils/print_utils.h"
+#include "src/maplist/map_commands.h"
+#include "src/maplist/map_lister.h"
+#include "src/maplist/map_tiers.h"
 
 #include <algorithm>
 #include <vector>
@@ -11,7 +13,7 @@ void RTV_ShowMapMenu(int slot, const MapMenu &menu, const MapMenuView &view)
 	const auto &maps = g_MapLister.GetMaps();
 	if (maps.empty())
 	{
-		RTV_PrintToChatT(slot, "No maps in the map list.");
+		RTV_PrintNoMaps(slot);
 		return;
 	}
 
@@ -60,12 +62,12 @@ void RTV_ShowMapMenu(int slot, const MapMenu &menu, const MapMenuView &view)
 		std::reverse(sorted.begin(), sorted.end());
 	}
 
-	const int tierCells = g_MapLister.TierCells();
+	const int tierCells = RTV_TierCells(maps);
 	def.emptyText = RTV_Translate(slot, "No maps match the filter.");
 
 	bool classic = false;
 	bool vanilla = false;
-	MapLister::TierModes(classic, vanilla);
+	RTV_TierModes(classic, vanilla);
 	auto arrow = [&view](int sort) { return view.sort != sort ? 0 : view.descending ? -1 : 1; };
 	// What each heading sorts by, as MapMenuView::sort. Chip n is heading n + 1's mode.
 	std::vector<int> sorts = {0};
@@ -114,7 +116,7 @@ void RTV_ShowMapMenu(int slot, const MapMenu &menu, const MapMenuView &view)
 		bool disabled = false;
 		const std::string mark = menu.mark ? menu.mark(slot, e, disabled) : std::string();
 		std::vector<MenuCell> cells;
-		std::string label = g_MapLister.GetNameAndCells(e, tierCells, cells);
+		std::string label = RTV_MapNameAndCells(e, tierCells, cells);
 		// Sorted by tier, the sections are the tiers.
 		if (view.sort != 0 && tierOf(entry) != section)
 		{
@@ -124,7 +126,7 @@ void RTV_ShowMapMenu(int slot, const MapMenu &menu, const MapMenuView &view)
 		// A copy, since the list can reallocate or be cleared while the menu is open.
 		def.AddItem(label + mark, [onPick = menu.onPick, copy = e](int playerSlot) { onPick(playerSlot, copy); }, disabled);
 		def.items.back().cells = std::move(cells);
-		def.items.back().details = g_MapLister.GetTierDetails(e);
+		def.items.back().details = RTV_TierDetails(e);
 	}
 
 	g_RTVMenus.ShowMenu(slot, def);

@@ -4,7 +4,7 @@
 // The map list as a menu: !nominate's, the matches of a partial name and mm-cs2admin's !map.
 // The tiers in columns, a tier filter per mode and sorting by a click on a heading.
 
-#include "src/maplist/map_lister.h"
+#include "src/maplist/map_entry.h"
 #include "interfaces/cs2menus/menus_client.h"
 
 #include <functional>

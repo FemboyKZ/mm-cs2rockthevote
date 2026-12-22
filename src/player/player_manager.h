@@ -17,7 +17,7 @@ public:
 	int GetHumanPlayerCount() const;
 
 	// Number of connected non-fake players eligible to vote
-	// (spec excluded if general.includeSpectator = false).
+	// (spec and players without a team excluded if general.includeSpectator = false, and with mm-cs2whitelist loaded everyone not whitelisted).
 	int GetEligiblePlayerCount() const;
 	bool IsEligible(int slot) const;
 

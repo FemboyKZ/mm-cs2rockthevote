@@ -5,24 +5,30 @@
 // If mm-cs2whitelist is not loaded at runtime, all checks return true so that RTV behaves normally on non-whitelisted servers.
 
 #include "interfaces/cs2whitelist/ics2whitelist.h"
+#include "interfaces/interface_bridge.h"
 
-// Call once in AllPluginsLoaded() to try to acquire the ICS2Whitelist interface.
-void RTV_WhitelistBridge_Init();
+class RTVWhitelistBridge
+{
+public:
+	// Call from AllPluginsLoaded().
+	void Init();
+	// Re-resolve the interface. Call from OnPluginLoad / OnPluginUnload.
+	void Refresh();
+	// Call from Unload().
+	void Shutdown();
 
-// Re-resolve the interface. Call from IMetamodListener::OnPluginLoad and
-// OnPluginUnload so we never hold a dangling pointer into a freed plugin.
-void RTV_WhitelistBridge_Refresh();
+	bool Available() const;
 
-// Drop any cached interface pointer. Call from plugin Unload().
-void RTV_WhitelistBridge_Shutdown();
+	// Returns true if the player at this slot is allowed to rock the vote, nominate and cast ballots.
+	// When the whitelist plugin is not loaded this always returns true.
+	// When loaded, the player must pass the whitelist check (or be in the confirmed-allowed cache for this map).
+	// Console (slot < 0) always passes.
+	bool IsPlayerAllowed(int slot) const;
 
-// Returns true if the whitelist plugin is loaded.
-bool RTV_WhitelistBridge_Available();
+private:
+	mmu::InterfaceBridge<ICS2Whitelist> m_whitelist {CS2WHITELIST_INTERFACE};
+};
 
-// Returns true if the player at this slot is allowed to rock the vote, nominate and cast ballots.
-// When the whitelist plugin is not loaded this always returns true.
-// When loaded, the player must pass the whitelist check (or be in the confirmed-allowed cache for this map).
-// Console (slot < 0) always passes.
-bool RTV_WhitelistBridge_IsPlayerAllowed(int slot);
+extern RTVWhitelistBridge g_RTVWhitelist;
 
 #endif // _INCLUDE_RTV_WHITELIST_BRIDGE_H_

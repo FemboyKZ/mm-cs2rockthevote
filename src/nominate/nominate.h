@@ -2,7 +2,7 @@
 #define _INCLUDE_RTV_NOMINATE_H_
 
 #include "src/common.h"
-#include "src/maplist/map_lister.h"
+#include "src/maplist/map_entry.h"
 
 #include <string>
 #include <unordered_map>
@@ -18,18 +18,12 @@ public:
 	// If mapname is empty, shows a map-selection menu.
 	void CommandNominate(int slot, const char *arg);
 
-	// Handle !maps command - list all maps to the player's console
-	void CommandMaps(int slot) const;
-
 	// Get the ordered list of nominated map names for use in the vote builder.
 	// Returns maps sorted by nomination count (highest first), then FIFO.
 	std::vector<std::string> GetNominations() const;
 
 	// Called when a player disconnects (removes their nominations)
 	void OnPlayerDisconnect(int slot);
-
-	// Reset nominations (e.g. map start)
-	void Reset();
 
 private:
 	// slot -> list of nominated mapNames
